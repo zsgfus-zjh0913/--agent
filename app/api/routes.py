@@ -62,6 +62,8 @@ def _asset_version() -> str:
 
 
 templates.env.globals["asset_version"] = _asset_version()
+# 每次渲染现算版本号：改前端文件后无需重启即可失效浏览器缓存
+templates.context_processors.append(lambda request: {"asset_version": _asset_version()})
 router = APIRouter()
 
 EXAMPLE_QUESTIONS = [
@@ -114,7 +116,9 @@ def _run(
     except MissingAPIKeyError as exc:
         raise HTTPException(status_code=503, detail=str(exc)) from exc
     except LLMOutputError as exc:
-        raise HTTPException(status_code=422, detail=str(exc)) from exc
+        message = str(exc)
+        service_down = any(word in message for word in ("余额不足", "API Key 无效", "过于频繁", "超时"))
+        raise HTTPException(status_code=503 if service_down else 422, detail=message) from exc
     except (SQLGuardError, QueryExecutionError) as exc:
         raise HTTPException(status_code=422, detail=str(exc)) from exc
     except AgentError as exc:

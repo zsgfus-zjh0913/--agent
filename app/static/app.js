@@ -171,7 +171,10 @@
     wrap.className = "msg msg-bot";
     var avatar = document.createElement("div");
     avatar.className = "bot-avatar";
-    avatar.textContent = "AI";
+    var avatarImg = document.createElement("img");
+    avatarImg.src = "/static/avatar-ai-cartoon.jpg";
+    avatarImg.alt = "AI";
+    avatar.appendChild(avatarImg);
     var body = document.createElement("div");
     body.className = "bot-body";
     wrap.appendChild(avatar);
@@ -231,8 +234,13 @@
     var card = document.createElement("div");
     card.className = "clarify-card";
     card.innerHTML =
-      '<p class="clarify-kicker">开始之前，先确认一下</p>' +
-      "<h3>" + escapeHtml(info.question || "能再具体描述一下吗？") + "</h3>";
+      '<div class="clarify-head">' +
+        '<span class="clarify-icon">?</span>' +
+        '<span class="clarify-kicker">需要先确认</span>' +
+      "</div>" +
+      '<h3 class="clarify-question">' +
+        escapeHtml(info.question || "能再具体描述一下吗？") +
+      "</h3>";
 
     var options = document.createElement("div");
     options.className = "clarify-options";
@@ -240,7 +248,8 @@
       var btn = document.createElement("button");
       btn.type = "button";
       btn.className = "clarify-option";
-      btn.textContent = option;
+      btn.innerHTML = '<span class="opt-dot"></span><span class="opt-text"></span><span class="opt-arrow">→</span>';
+      btn.querySelector(".opt-text").textContent = option;
       if (!interactive) {
         btn.disabled = true;
       } else {
@@ -251,9 +260,18 @@
     card.appendChild(options);
 
     if ((info.missing || []).length) {
-      var missing = document.createElement("p");
+      var missing = document.createElement("div");
       missing.className = "clarify-missing";
-      missing.textContent = "缺少：" + info.missing.join(" / ");
+      var missingLabel = document.createElement("span");
+      missingLabel.className = "clarify-missing-label";
+      missingLabel.textContent = "还缺";
+      missing.appendChild(missingLabel);
+      info.missing.forEach(function (item) {
+        var tag = document.createElement("span");
+        tag.className = "missing-tag";
+        tag.textContent = item;
+        missing.appendChild(tag);
+      });
       card.appendChild(missing);
     }
 

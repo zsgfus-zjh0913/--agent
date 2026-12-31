@@ -29,6 +29,21 @@ from .viz import build_chart_option
 ROW_PREVIEW_LIMIT = 120
 
 
+def _friendly_llm_error(exc: Exception) -> str:
+    """把常见的模型服务错误翻译成可操作的提示。"""
+    text = str(exc)
+    lowered = text.lower()
+    if "insufficient balance" in lowered or "402" in text:
+        return "DeepSeek 账户余额不足，请充值后重试"
+    if "401" in text or "invalid api key" in lowered:
+        return "DeepSeek API Key 无效或已过期，请更新 .env 后重启"
+    if "429" in text or "rate limit" in lowered:
+        return "DeepSeek 请求过于频繁，请稍后重试"
+    if "timeout" in lowered or "timed out" in lowered:
+        return "DeepSeek 响应超时，请重试"
+    return text
+
+
 @dataclass
 class ClarifyRequest:
     """需求模糊时先反问，不执行 SQL。"""
@@ -174,7 +189,7 @@ class ReportAgent:
         except OutputParserException as exc:
             raise LLMOutputError(f"模型输出无法解析为规定 JSON：{exc}") from exc
         except Exception as exc:
-            raise LLMOutputError(f"调用 DeepSeek 失败：{exc}") from exc
+            raise LLMOutputError(f"调用 DeepSeek 失败：{_friendly_llm_error(exc)}") from exc
 
     # -------------------------------------------------------- 结果 → 版式与图表
     def _analyze(

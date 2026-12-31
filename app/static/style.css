@@ -917,12 +917,31 @@ table.data-table td.num { text-align: right; font-variant-numeric: tabular-nums;
 
 .clarify-card {
   display: flex;
-  gap: 14px;
-  padding: 20px 22px;
+  flex-direction: column;
+  gap: 12px;
+  padding: 18px 20px 16px;
   border-radius: 18px;
-  background: rgba(255, 255, 255, 0.84);
-  border: 1px solid rgba(255, 255, 255, 0.92);
-  box-shadow: 0 18px 44px rgba(28, 48, 92, 0.1);
+  background: rgba(255, 255, 255, 0.9);
+  border: 1px solid rgba(79, 124, 255, 0.16);
+  box-shadow: 0 16px 40px rgba(28, 48, 92, 0.08);
+  animation: clarify-in 0.26s ease both;
+}
+@keyframes clarify-in {
+  from { opacity: 0; transform: translateY(6px); }
+  to { opacity: 1; transform: none; }
+}
+
+.clarify-head { display: flex; align-items: center; gap: 8px; }
+.clarify-icon {
+  width: 22px;
+  height: 22px;
+  border-radius: 7px;
+  display: grid;
+  place-items: center;
+  font-size: 12px;
+  font-weight: 700;
+  color: #fff;
+  background: linear-gradient(135deg, #5b8bff, #7c5bff);
 }
 
 .clarify-mark {
@@ -937,29 +956,89 @@ table.data-table td.num { text-align: right; font-variant-numeric: tabular-nums;
   background: linear-gradient(135deg, #5b8bff, #7c5bff);
 }
 
-.clarify-kicker { margin: 0 0 6px; font-size: 11px; letter-spacing: 0.1em; color: #8794ab; }
-.clarify-body h3 { margin: 0 0 12px; font-size: 17px; font-weight: 600; }
-.clarify-options { display: flex; flex-wrap: wrap; gap: 8px; margin-bottom: 12px; }
+.clarify-kicker { margin: 0; font-size: 11.5px; letter-spacing: 0.04em; color: #6b7a94; }
+
+.clarify-question {
+  margin: 0;
+  font-size: 16px;
+  font-weight: 600;
+  line-height: 1.5;
+  color: #1e2b44;
+}
+
+.clarify-options { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 8px; }
 
 .clarify-option {
-  padding: 8px 14px;
+  display: flex;
+  align-items: center;
+  gap: 9px;
+  padding: 10px 12px;
   border-radius: 12px;
+  text-align: left;
   font-size: 13px;
-  color: #2b4bd4;
-  background: rgba(79, 124, 255, 0.1);
-  border: 1px solid rgba(79, 124, 255, 0.22);
-  transition: transform 0.15s, background 0.15s;
+  color: #2c3f63;
+  background: rgba(248, 250, 253, 0.92);
+  border: 1px solid rgba(28, 48, 92, 0.1);
+  transition: border-color 0.15s, background 0.15s, transform 0.15s, color 0.15s, box-shadow 0.15s;
 }
-.clarify-option:hover { background: rgba(79, 124, 255, 0.18); transform: translateY(-1px); }
+.clarify-option .opt-dot {
+  flex: none;
+  width: 7px;
+  height: 7px;
+  border-radius: 50%;
+  background: rgba(79, 124, 255, 0.35);
+  transition: background 0.15s;
+}
+.clarify-option .opt-text { flex: 1; min-width: 0; }
+.clarify-option .opt-arrow {
+  font-size: 12px;
+  color: #a9b6c9;
+  opacity: 0;
+  transform: translateX(-4px);
+  transition: opacity 0.15s, transform 0.15s;
+}
+.clarify-option:hover {
+  background: #fff;
+  border-color: rgba(79, 124, 255, 0.5);
+  color: #22379c;
+  transform: translateY(-1px);
+  box-shadow: 0 8px 18px rgba(79, 124, 255, 0.12);
+}
+.clarify-option:hover .opt-dot { background: #4f7cff; }
+.clarify-option:hover .opt-arrow { opacity: 1; transform: none; }
+.clarify-option:disabled { opacity: 0.45; cursor: default; transform: none; box-shadow: none; }
+
+.clarify-missing { display: flex; flex-wrap: wrap; align-items: center; gap: 6px; margin: 0; }
+.clarify-missing-label { font-size: 11px; color: #9aa8bd; }
+.missing-tag {
+  font-size: 11.5px;
+  color: #8a6d3b;
+  background: rgba(255, 214, 140, 0.26);
+  border: 1px solid rgba(226, 184, 106, 0.36);
+  padding: 3px 9px;
+  border-radius: 999px;
+}
 
 .clarify-input-row { display: flex; gap: 8px; }
 .clarify-input-row input {
   flex: 1;
   padding: 10px 14px;
   border-radius: 12px;
+  font-size: 13.5px;
   border: 1px solid rgba(28, 48, 92, 0.12);
   background: #fff;
   color: inherit;
+  transition: border-color 0.16s, box-shadow 0.16s;
+}
+.clarify-input-row input:focus {
+  outline: none;
+  border-color: rgba(79, 124, 255, 0.6);
+  box-shadow: 0 0 0 3px rgba(79, 124, 255, 0.14);
+}
+.clarify-input-row input:disabled { background: #f5f7fb; color: #9aa8bd; }
+
+@media (max-width: 640px) {
+  .clarify-options { grid-template-columns: 1fr; }
 }
 .primary.sm { padding: 10px 16px; font-size: 13px; }
 
@@ -1007,6 +1086,7 @@ table.data-table td.num { text-align: right; font-variant-numeric: tabular-nums;
   width: 30px;
   height: 30px;
   border-radius: 10px;
+  overflow: hidden;
   display: grid;
   place-items: center;
   font-size: 12px;
@@ -1015,6 +1095,7 @@ table.data-table td.num { text-align: right; font-variant-numeric: tabular-nums;
   background: linear-gradient(135deg, #5b8bff, #7c5bff);
   box-shadow: 0 6px 16px rgba(79, 124, 255, 0.28);
 }
+.bot-avatar img { width: 100%; height: 100%; object-fit: cover; display: block; }
 
 .bot-body { flex: 1; min-width: 0; display: flex; flex-direction: column; gap: 12px; }
 
@@ -1273,6 +1354,8 @@ table.data-table td.num { text-align: right; font-variant-numeric: tabular-nums;
 
 .sidebar-brand { display: flex; align-items: center; gap: 8px; font-size: 13px; font-weight: 600; padding: 0 4px 4px; }
 .sidebar-brand .logo { width: 26px; height: 26px; border-radius: 9px; font-size: 11px; }
+.logo-img { overflow: hidden; }
+.logo-img img { width: 100%; height: 100%; object-fit: cover; display: block; }
 
 .new-chat {
   padding: 10px 12px;
