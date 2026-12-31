@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import json
+import time
 
 from fastapi import APIRouter, Depends, File, HTTPException, Query, Request, UploadFile
 from fastapi.responses import (
@@ -15,7 +16,7 @@ from fastapi.responses import (
 from fastapi.templating import Jinja2Templates
 from pydantic import BaseModel, Field
 
-from .. import __version__
+from .. import __version__, audit, ratelimit
 from ..agent.reporter import ClarifyRequest, run_agent
 from ..auth import COOKIE_NAME, create_token, current_user, require_user
 from ..config import PROJECT_ROOT, get_settings
@@ -139,6 +140,48 @@ def _run(
     return payload, AskResponse(**payload)
 
 
+def _audited_run(
+    claims: dict,
+    question: str,
+    fmt: str,
+    max_rows: int | None,
+    clarifications: list[ClarifyTurn] | None = None,
+) -> tuple[dict, Response]:
+    """配额校验 + 审计留痕后执行一次问答。"""
+    settings = get_settings()
+    user_id = int(claims["uid"])
+    phone = str(claims.get("phone", ""))
+    if settings.daily_ask_limit > 0 and audit.count_today(user_id) >= settings.daily_ask_limit:
+        raise HTTPException(
+            status_code=429,
+            detail=f"今日提问次数已达上限（{settings.daily_ask_limit} 次），请明天再试",
+        )
+
+    started = time.perf_counter()
+    try:
+        payload, response = _run(question, fmt, max_rows, clarifications)
+    except HTTPException as exc:
+        audit.record(
+            user_id=user_id,
+            phone=phone,
+            question=question,
+            elapsed_ms=int((time.perf_counter() - started) * 1000),
+            status=f"error:{exc.status_code}",
+        )
+        raise
+
+    audit.record(
+        user_id=user_id,
+        phone=phone,
+        question=question,
+        sql=str(payload.get("sql") or ""),
+        row_count=int(payload.get("row_count") or 0),
+        elapsed_ms=int(payload.get("elapsed_ms") or 0),
+        status=str(payload.get("status") or "ok"),
+    )
+    return payload, response
+
+
 class LoginRequest(BaseModel):
     phone: str = Field(min_length=1, max_length=20, description="手机号")
     password: str = Field(min_length=1, max_length=64, description="密码")
@@ -193,17 +236,32 @@ def register(payload: RegisterRequest) -> Response:
 
 
 @router.post("/api/login")
-def login(payload: LoginRequest) -> Response:
+def login(payload: LoginRequest, request: Request) -> Response:
     try:
         phone = validate_phone(payload.phone)
     except UserError as exc:
         return JSONResponse({"detail": str(exc)}, status_code=400)
 
+    settings = get_settings()
+    client = request.client.host if request.client else "unknown"
+    keys = (f"ip:{client}", f"phone:{phone}")
+    window = max(1, settings.login_window_minutes) * 60
+    for key in keys:
+        wait = ratelimit.blocked_seconds(key, settings.login_max_failures, window)
+        if wait:
+            return JSONResponse(
+                {"detail": f"登录失败次数过多，请 {wait} 秒后再试"}, status_code=429
+            )
+
     user = authenticate(phone, payload.password)
     if not user:
+        for key in keys:
+            ratelimit.record_failure(key, window)
         return JSONResponse({"detail": "手机号或密码不正确"}, status_code=401)
 
-    settings = get_settings()
+    for key in keys:
+        ratelimit.clear(key)
+
     response = JSONResponse(
         {"ok": True, "redirect": "/", "phone": mask_phone(user["phone"])}
     )
@@ -212,6 +270,7 @@ def login(payload: LoginRequest) -> Response:
         create_token(user_id=user["id"], phone=user["phone"]),
         httponly=True,
         samesite="lax",
+        secure=settings.secure_cookie,
         max_age=max(1, settings.session_ttl_hours) * 3600,
         path="/",
     )
@@ -346,8 +405,8 @@ def _persist_exchange(
 
 @router.post("/api/ask", response_model=AskResponse)
 def ask(request: AskRequest, claims: dict = Depends(require_user)) -> Response:
-    payload, response = _run(
-        request.question, request.format, request.max_rows, request.clarifications
+    payload, response = _audited_run(
+        claims, request.question, request.format, request.max_rows, request.clarifications
     )
     if request.conversation_id:
         _persist_exchange(
@@ -368,7 +427,7 @@ def ask_get(
     claims: dict = Depends(require_user),
 ) -> Response:
     """便于浏览器直接访问 / 分享链接的 GET 版本。"""
-    return _run(question, format, max_rows)[1]
+    return _audited_run(claims, question, format, max_rows)[1]
 
 
 @router.get("/api/dashboard", response_class=HTMLResponse)
@@ -378,7 +437,7 @@ def dashboard(
     claims: dict = Depends(require_user),
 ) -> Response:
     """一句话直接返回可保存分享的独立 HTML 看板。"""
-    return _run(question, "html", max_rows)[1]
+    return _audited_run(claims, question, "html", max_rows)[1]
 
 
 @router.get("/api/conversations")

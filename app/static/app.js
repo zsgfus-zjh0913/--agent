@@ -30,7 +30,10 @@
   }
 
   function renderMarkdown(markdown) {
-    if (window.marked) return window.marked.parse(markdown || "");
+    if (!markdown) return "";
+    if (window.marked && window.DOMPurify) {
+      return window.DOMPurify.sanitize(window.marked.parse(markdown), { USE_PROFILES: { html: true } });
+    }
     return "<pre class='plain-md'>" + escapeHtml(markdown) + "</pre>";
   }
 

@@ -33,10 +33,28 @@ class Settings(BaseSettings):
 
     app_title: str = "零售访店数据 Agent"
 
+    # 运行环境与安全：production 下强制 Secure Cookie 并校验会话密钥
+    app_env: str = "dev"
+    cookie_secure: bool | None = None
+    sql_timeout_seconds: int = 5
+    daily_ask_limit: int = 200
+    login_max_failures: int = 5
+    login_window_minutes: int = 10
+
     # 登录鉴权（用户存独立库，业务库保持只读）
     auth_db_path: str = "data/app.db"
     session_secret: str = ""
     session_ttl_hours: int = 12
+
+    @property
+    def is_production(self) -> bool:
+        return self.app_env.strip().lower() in ("prod", "production")
+
+    @property
+    def secure_cookie(self) -> bool:
+        if self.cookie_secure is not None:
+            return self.cookie_secure
+        return self.is_production
 
     @property
     def db_file(self) -> Path:

@@ -122,6 +122,11 @@ uvicorn app.main:app --reload --port 8000
 | `DB_PATH` | 业务数据源（SQLite，只读） | `data/retail.db` |
 | `MAX_ROWS` | 单次查询返回行数上限 | `500` |
 | `MAX_SQL_ATTEMPTS` | SQL 失败重试次数 | `3` |
+| `SQL_TIMEOUT_SECONDS` | 单条 SQL 执行超时（秒） | `5` |
+| `APP_ENV` | 运行环境，`production` 下强制 Secure Cookie 并要求密钥 | `dev` |
+| `DAILY_ASK_LIMIT` | 每用户每日提问上限，`0` 为不限 | `200` |
+| `LOGIN_MAX_FAILURES` | 登录失败多少次后锁定 | `5` |
+| `LOGIN_WINDOW_MINUTES` | 登录失败计数窗口（分钟） | `10` |
 | `AUTH_DB_PATH` | 用户与历史会话库 | `data/app.db` |
 | `SESSION_SECRET` | 会话签名密钥，留空则重启后需重新登录 | 空 |
 | `SESSION_TTL_HOURS` | 会话有效期（小时） | `12` |
@@ -222,6 +227,12 @@ python scripts/import_data.py
 ## 安全设计
 
 - **SQL 三层防护**：语句白名单（单条 SELECT/WITH）+ 关键字黑名单（DML/DDL/PRAGMA 等）+ SQLite 只读连接
+- **执行超时**：SQL 超过 `SQL_TIMEOUT_SECONDS`（默认 5 秒）被中断，避免大表笛卡尔积拖死请求
+- **XSS 防护**：模型输出的 Markdown 经本地 DOMPurify 消毒后才渲染（不依赖 CDN 在线消毒）
+- **安全响应头**：CSP、X-Frame-Options、nosniff、Referrer-Policy；`APP_ENV=production` 时额外下发 HSTS 并校验 `SESSION_SECRET`
+- **登录限流**：同一 IP 与手机号连续失败超过阈值即锁定（默认 5 次 / 10 分钟）
+- **每日配额**：每用户每日提问上限，防止接口被刷导致模型费用失控
+- **审计留痕**：每次提问的用户、SQL、行数、耗时、状态写入 `query_log` 表
 - **密码**：PBKDF2-HMAC-SHA256，26 万次迭代 + 随机盐，常数时间比较，库里不存明文
 - **会话**：HMAC 签名 Cookie，`HttpOnly` + `SameSite=Lax`，默认 12 小时过期
 - **数据隔离**：用户与历史存 `data/app.db`，业务库始终只读；上传文件解析成独立 SQLite 后也只读访问
@@ -230,6 +241,35 @@ python scripts/import_data.py
 > ⚠️ 当前定位是内网 / 本机使用。若要公网部署，至少还需要：HTTPS、登录失败限流、按用户配额、审计日志与统一密钥管理。
 
 ---
+
+## 部署（Docker + Nginx）
+
+```bash
+# 1. 生产配置（SESSION_SECRET 必填，否则应用拒绝启动）
+cp .env.production.example .env.production
+python -c "import secrets;print(secrets.token_hex(32))"   # 输出填到 SESSION_SECRET
+# 再填入 DEEPSEEK_API_KEY
+
+# 2. 证书：正式域名建议 certbot；本机验证可用自签
+openssl req -x509 -nodes -newkey rsa:2048 -days 365 \
+  -keyout deploy/certs/privkey.pem -out deploy/certs/fullchain.pem -subj "/CN=localhost"
+
+# 3. 数据目录归属（容器内以 uid 10001 运行）
+mkdir -p data && sudo chown -R 10001:10001 data
+
+# 4. 启动（Nginx 等应用健康后才启动）
+docker compose up -d --build
+docker compose ps          # app 应为 healthy
+curl -kI https://localhost # 应返回 200 与 HSTS 头
+```
+
+- 访问：https://你的域名（80 端口自动 301 到 443）
+- 更新：`git pull && docker compose up -d --build`
+- 日志：`docker compose logs -f app` / `docker compose logs -f nginx`
+- 备份：整个 `data/` 目录（`app.db` 用户与历史、`query_log` 审计、`uploads/` 数据集、`retail.db` 演示库）
+- Nginx 侧已加固：TLS 1.2/1.3、HSTS、`/api/login` 限流、`/docs` 与 `/redoc` 返回 404、`/api/ask` 仅允许 POST、上传体积 30 MB、代理读超时 300 秒（适配大模型慢响应）
+
+> 提示：限流与登录失败计数都在应用进程内存里。`WEB_CONCURRENCY>1` 时每个 worker 各算各的，实际阈值会被放大；单实例部署保持 `WEB_CONCURRENCY=1` 即可。
 
 ## 测试
 
@@ -251,8 +291,8 @@ python tests/smoke_test.py
 
 - [ ] SSE 流式输出，先返回 SQL 与数据，再补结论
 - [ ] 相关表召回，控制大库的提示词体积
-- [ ] 查询结果缓存与按用户配额
-- [ ] 审计日志（谁在什么时候查了什么）
+- [ ] 查询结果缓存
+- [ ] 审计日志查询页（数据已落库，缺展示界面）
 - [ ] Docker Compose + Nginx（HTTPS）部署方案
 
 ---

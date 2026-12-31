@@ -138,12 +138,25 @@ def execute_query(sql: str, max_rows: int | None = None) -> QueryResult:
     """执行查询并返回结构化结果（最多返回 max_rows 行）。"""
     safe_sql = validate_select_sql(sql)
     limit = max_rows or get_settings().max_rows
+    timeout = max(0, get_settings().sql_timeout_seconds)
     started = time.perf_counter()
     conn = get_connection()
     try:
-        cursor = conn.execute(safe_sql)
-        columns = [desc[0] for desc in cursor.description or []]
-        raw_rows = cursor.fetchmany(limit + 1)
+        if timeout:
+            deadline = time.monotonic() + timeout
+            conn.set_progress_handler(
+                lambda: 1 if time.monotonic() > deadline else 0, 2000
+            )
+        try:
+            cursor = conn.execute(safe_sql)
+            columns = [desc[0] for desc in cursor.description or []]
+            raw_rows = cursor.fetchmany(limit + 1)
+        except sqlite3.OperationalError as exc:
+            if "interrupt" in str(exc).lower():
+                raise QueryExecutionError(
+                    f"查询超时（超过 {timeout} 秒），请缩小时间范围或增加筛选条件"
+                ) from exc
+            raise
     except sqlite3.Error as exc:
         raise QueryExecutionError(f"SQL 执行失败：{exc}") from exc
     finally:

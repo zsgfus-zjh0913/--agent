@@ -359,6 +359,45 @@ def test_api(result) -> None:
                 "删除后会话不可访问",
             )
 
+            # --- 安全响应头 ---
+            headers = client.get("/").headers
+            check(headers.get("X-Frame-Options") == "DENY", "响应头禁止页面被内嵌（X-Frame-Options）")
+            check(
+                "frame-ancestors 'none'" in (headers.get("Content-Security-Policy") or ""),
+                "CSP 限制脚本来源与页面嵌套",
+            )
+            vendor = client.get("/static/vendor/purify.min.js")
+            check(
+                vendor.status_code == 200 and "DOMPurify" in vendor.text,
+                "DOMPurify 本地托管，Markdown 输出可消毒",
+            )
+
+            # --- 审计留痕 ---
+            audit_conn = sqlite3.connect(os.environ["AUTH_DB_PATH"])
+            audit_rows = audit_conn.execute(
+                "SELECT question, sql, row_count, status FROM query_log"
+            ).fetchall()
+            audit_conn.close()
+            check(
+                len(audit_rows) >= 4 and any(row[1] for row in audit_rows),
+                "每次提问写入审计表并记录 SQL",
+            )
+
+            # --- 登录失败限流 ---
+            from app import ratelimit
+
+            ratelimit.reset()
+            blocked = 0
+            for _ in range(8):
+                attempt = client.post(
+                    "/api/login", json={"phone": test_phone, "password": "bad-password"}
+                )
+                if attempt.status_code == 429:
+                    blocked = 429
+                    break
+            check(blocked == 429, "连续登录失败后触发限流（429）")
+            ratelimit.reset()
+
             logout = client.post("/api/logout")
             check(logout.status_code == 200, "POST /api/logout 正常退出")
             after = client.post("/api/ask", json={"question": "统计各区域访店数量"})

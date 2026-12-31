@@ -7,6 +7,7 @@
 <link rel="stylesheet" href="/static/style.css?v={{ asset_version }}">
 <script src="https://cdn.jsdelivr.net/npm/echarts@5.5.1/dist/echarts.min.js"></script>
 <script src="https://cdn.jsdelivr.net/npm/marked@12.0.2/marked.min.js"></script>
+<script src="/static/vendor/purify.min.js?v={{ asset_version }}"></script>
 </head>
 <body class="dash-body">
 <div class="backdrop" aria-hidden="true">
@@ -88,8 +89,8 @@
 (function () {
   var summaryEl = document.getElementById('summary');
   var rawMarkdown = {{ summary_markdown | tojson }};
-  if (window.marked) {
-    summaryEl.innerHTML = window.marked.parse(rawMarkdown);
+  if (window.marked && window.DOMPurify) {
+    summaryEl.innerHTML = window.DOMPurify.sanitize(window.marked.parse(rawMarkdown));
   } else {
     summaryEl.innerHTML = '<pre class="plain-md"></pre>';
     summaryEl.querySelector('pre').textContent = rawMarkdown;

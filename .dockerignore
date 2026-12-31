@@ -1,0 +1,13 @@
+.git
+.gitignore
+.venv
+__pycache__
+*.pyc
+.pytest_cache
+data
+deploy/certs
+.env
+.env.*
+!.env.example
+启动报表Agent.bat
+tests
