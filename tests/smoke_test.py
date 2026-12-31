@@ -331,6 +331,34 @@ def test_api(result) -> None:
             restored = client.get("/api/schema").json()
             check("visits" in restored["tables"], "恢复后回到演示库 Schema")
 
+            conv = client.post("/api/conversations").json()["conversation"]
+            check(conv["id"] > 0 and conv["title"] == "新对话", "创建会话")
+
+            client.post(
+                "/api/ask",
+                json={
+                    "question": "本月各区域的访店数量",
+                    "format": "json",
+                    "conversation_id": conv["id"],
+                },
+            )
+            listed = client.get("/api/conversations").json()["items"]
+            check(
+                any(item["id"] == conv["id"] and "访店" in item["title"] for item in listed),
+                "提问后会话标题自动生成",
+            )
+
+            detail = client.get(f"/api/conversations/{conv['id']}").json()
+            roles = [message["role"] for message in detail["messages"]]
+            check(roles == ["user", "assistant"], "会话历史保存一轮问答")
+            check(detail["messages"][1]["payload"]["status"] == "ok", "历史中保存完整看板数据")
+
+            check(client.delete(f"/api/conversations/{conv['id']}").status_code == 200, "删除会话")
+            check(
+                client.get(f"/api/conversations/{conv['id']}").status_code == 404,
+                "删除后会话不可访问",
+            )
+
             logout = client.post("/api/logout")
             check(logout.status_code == 200, "POST /api/logout 正常退出")
             after = client.post("/api/ask", json={"question": "统计各区域访店数量"})

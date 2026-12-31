@@ -13,6 +13,7 @@ from . import __version__
 from .api.routes import router
 from .config import PROJECT_ROOT, get_settings
 from .db import db_ready
+from .conversations import init_conversation_db
 from .users import init_auth_db
 
 logger = logging.getLogger("report-agent")
@@ -27,6 +28,7 @@ async def lifespan(app: FastAPI):
 
         build()
     init_auth_db()
+    init_conversation_db()
     if not settings.deepseek_api_key or settings.deepseek_api_key.startswith("sk-xxx"):
         logger.warning("未配置 DEEPSEEK_API_KEY：/api/ask 将返回 503，页面仍可正常打开")
     logger.info("报表 Agent 已启动，模型=%s，数据库=%s", settings.deepseek_model, settings.db_file)

@@ -19,6 +19,15 @@ from .. import __version__
 from ..agent.reporter import ClarifyRequest, run_agent
 from ..auth import COOKIE_NAME, create_token, current_user, require_user
 from ..config import PROJECT_ROOT, get_settings
+from ..conversations import (
+    append_message,
+    create_conversation,
+    delete_conversation,
+    ensure_title,
+    get_conversation,
+    list_conversations,
+    list_messages,
+)
 from ..datasets import DatasetError, active_dataset, reset_dataset, save_dataset
 from ..db import active_db_file, db_ready, describe_schema, table_preview
 from ..errors import (
@@ -80,8 +89,8 @@ def load_examples() -> list[str]:
     return EXAMPLE_QUESTIONS
 
 
-def _clarify_response(question: str, outcome: ClarifyRequest) -> JSONResponse:
-    payload = AskResponse(
+def _clarify_payload(question: str, outcome: ClarifyRequest) -> dict:
+    return AskResponse(
         status="clarify",
         question=question,
         clarify=ClarifyInfo(
@@ -91,8 +100,7 @@ def _clarify_response(question: str, outcome: ClarifyRequest) -> JSONResponse:
         ),
         elapsed_ms=outcome.elapsed_ms,
         model=outcome.model,
-    )
-    return JSONResponse(payload.model_dump())
+    ).model_dump()
 
 
 def _run(
@@ -100,7 +108,7 @@ def _run(
     fmt: str,
     max_rows: int | None,
     clarifications: list[ClarifyTurn] | None = None,
-) -> Response:
+) -> tuple[dict, Response]:
     try:
         result = run_agent(question, max_rows=max_rows, clarifications=clarifications)
     except MissingAPIKeyError as exc:
@@ -113,14 +121,18 @@ def _run(
         raise HTTPException(status_code=500, detail=str(exc)) from exc
 
     if isinstance(result, ClarifyRequest):
-        return _clarify_response(question, result)
+        payload = _clarify_payload(question, result)
+        return payload, JSONResponse(payload)
 
+    payload = result_to_dict(result)
     if fmt == "markdown":
-        return PlainTextResponse(to_markdown(result), media_type="text/markdown; charset=utf-8")
+        return payload, PlainTextResponse(
+            to_markdown(result), media_type="text/markdown; charset=utf-8"
+        )
     if fmt == "html":
         html = templates.get_template("dashboard.html").render(**dashboard_context(result))
-        return HTMLResponse(html)
-    return AskResponse(**result_to_dict(result))
+        return payload, HTMLResponse(html)
+    return payload, AskResponse(**payload)
 
 
 class LoginRequest(BaseModel):
@@ -312,9 +324,36 @@ def preview(
     }
 
 
+def _persist_exchange(
+    conversation_id: int,
+    user_id: int,
+    question: str,
+    payload: dict,
+    clarifications: list[ClarifyTurn],
+) -> None:
+    if not get_conversation(conversation_id, user_id):
+        return
+    # 澄清轮次里用户输入的是「补充答案」，历史中应显示这句而不是重复原问题
+    user_text = clarifications[-1].answer if clarifications else question
+    append_message(conversation_id, "user", {"status": "user", "question": user_text})
+    append_message(conversation_id, "assistant", payload)
+    ensure_title(conversation_id, question)
+
+
 @router.post("/api/ask", response_model=AskResponse)
 def ask(request: AskRequest, claims: dict = Depends(require_user)) -> Response:
-    return _run(request.question, request.format, request.max_rows, request.clarifications)
+    payload, response = _run(
+        request.question, request.format, request.max_rows, request.clarifications
+    )
+    if request.conversation_id:
+        _persist_exchange(
+            request.conversation_id,
+            int(claims["uid"]),
+            request.question,
+            payload,
+            request.clarifications,
+        )
+    return response
 
 
 @router.get("/api/ask", response_model=AskResponse)
@@ -325,7 +364,7 @@ def ask_get(
     claims: dict = Depends(require_user),
 ) -> Response:
     """便于浏览器直接访问 / 分享链接的 GET 版本。"""
-    return _run(question, format, max_rows)
+    return _run(question, format, max_rows)[1]
 
 
 @router.get("/api/dashboard", response_class=HTMLResponse)
@@ -335,4 +374,40 @@ def dashboard(
     claims: dict = Depends(require_user),
 ) -> Response:
     """一句话直接返回可保存分享的独立 HTML 看板。"""
-    return _run(question, "html", max_rows)
+    return _run(question, "html", max_rows)[1]
+
+
+@router.get("/api/conversations")
+def conversations(claims: dict = Depends(require_user)) -> dict:
+    return {"items": list_conversations(int(claims["uid"]))}
+
+
+@router.post("/api/conversations")
+def new_conversation(claims: dict = Depends(require_user)) -> dict:
+    conversation = create_conversation(int(claims["uid"]))
+    return {"conversation": conversation}
+
+
+@router.get("/api/conversations/{conversation_id}")
+def conversation_detail(
+    conversation_id: int, claims: dict = Depends(require_user)
+) -> Response:
+    conversation = get_conversation(conversation_id, int(claims["uid"]))
+    if not conversation:
+        raise HTTPException(status_code=404, detail="会话不存在")
+    return JSONResponse(
+        {
+            "conversation": conversation,
+            "messages": list_messages(conversation_id),
+        }
+    )
+
+
+@router.delete("/api/conversations/{conversation_id}")
+def remove_conversation(
+    conversation_id: int, claims: dict = Depends(require_user)
+) -> dict:
+    deleted = delete_conversation(conversation_id, int(claims["uid"]))
+    if not deleted:
+        raise HTTPException(status_code=404, detail="会话不存在")
+    return {"ok": True}

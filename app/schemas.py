@@ -77,6 +77,7 @@ class AskRequest(BaseModel):
     format: Literal["json", "markdown", "html"] = Field(default="json", description="返回格式")
     max_rows: int | None = Field(default=None, ge=1, le=5000, description="本次查询返回行数上限")
     clarifications: list[ClarifyTurn] = Field(default_factory=list, description="此前澄清的问答")
+    conversation_id: int | None = Field(default=None, description="会话 ID，用于保存历史")
 
 
 class ClarifyInfo(BaseModel):

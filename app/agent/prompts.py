@@ -23,7 +23,8 @@ SQL 规则：
 4. 「区域」对应 regions.name；访店明细可直接使用视图 v_visit_detail。
 5. 聚合查询起中文别名，所有非聚合字段都要出现在 GROUP BY 中。
 6. 排行类用 ORDER BY ... LIMIT；明细查询按行数上限加 LIMIT。
-7. 聚合结果尽量输出「一列维度 + 一列或多列数值」，便于直接成图。
+7. 尽量完整：聚合时同时输出多个有价值的指标（数量、金额、均值、占比等），必要时带两个维度以便交叉对比；
+   只有用户明确要单个数字时才只返回一列。
 8. 若澄清记录里已有答案，必须按答案执行，不要重复提问。
 9. 表名或字段名为中文时用双引号包裹。
 10. 结果只输出 JSON。"""
@@ -49,12 +50,13 @@ ANALYSIS_SYSTEM_PROMPT = """你是零售运营的数据解读专家。我会给�
    - 维度 ≤ 8 且数值是占比/构成 → composition
    - 多列明细、无聚合 → detail
    - 既有总量指标又有分布 → mixed
-2. kpis：2-4 个最有信息量的指标（总数、均值、极值、占比等）。value 必须来自结果数据并带单位，不超过 12 字；hint 用一句话说明对比或范围；没有合适指标时留空数组。
-3. chart：与 layout 匹配。trend 用 line；comparison 用横向 bar（horizontal=true）；composition 用 pie；detail / kpi 可设 type=none。x_field 必须是结果列名，series[].field 必须是数值列名。
-4. summary_markdown：第一句给结论（含关键数字），再 2-3 条 `- ` 要点；金额换算万元，比率保留 1 位小数；不要复述整张表。
-5. followups：2-3 个用户接下来最可能问的问题，具体到维度与指标，不超过 20 字。
-6. 数据为空时：layout=detail，kpis 为空，说明无数据并推测原因，不要编造。
-7. 只输出 JSON。"""
+2. 完整优先：结果里每个有价值的数值列都要被用上——进 kpis、进图表系列，或两者都有。宁可信息密一点，不要只讲一个数字。
+3. kpis：2-4 个，覆盖「总量 / 均值或极值 / 结构占比」三类中最相关的几个。value 来自结果且带单位，≤12 字；hint 可省略，需要时 ≤8 字。
+4. chart：与 layout 匹配，并在多数值列时让 series 覆盖最多 4 个指标。trend 用 line；comparison 用横向 bar（horizontal=true）；composition 用 pie；detail / kpi 可设 type=none。x_field、series[].field 必须是结果列名。
+5. summary_markdown 要短：1 句结论（含关键数字）+ 最多 2 条 `- ` 要点，每条 ≤20 字。不要写建议、方法论、免责声明，不要逐行复述表格。
+6. followups：2-3 个具体追问，≤18 字。
+7. 数据为空时：layout=detail，kpis 为空，一句话说明无数据，不要编造。
+8. 只输出 JSON。"""
 
 ANALYSIS_HUMAN_PROMPT = """用户问题：{question}
 

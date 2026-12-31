@@ -10,7 +10,15 @@
     detail: "明细清单",
     mixed: "综合分析"
   };
-  var state = { base: "", clarifications: [], charts: [], busy: false };
+  var state = {
+    convId: null,
+    conversations: [],
+    charts: [],
+    chartsByMsg: [],
+    busy: false,
+    base: "",
+    clarifications: []
+  };
 
   /* ---------------------------------------------------------------- 基础工具 */
   function escapeHtml(text) {
@@ -30,7 +38,8 @@
   function hide(el) { if (el) el.classList.add("hidden"); }
 
   function scrollBottom() {
-    window.scrollTo({ top: document.body.scrollHeight, behavior: "smooth" });
+    var main = document.querySelector(".chat-main");
+    if (main) main.scrollTop = main.scrollHeight;
   }
 
   function extractError(payload, status) {
@@ -48,8 +57,104 @@
     $("submit").textContent = busy ? "分析中…" : "发送";
   }
 
-  /* ---------------------------------------------------------------- 消息气泡 */
-  function addUserBubble(text) {
+  async function apiJson(url, options) {
+    var init = options || {};
+    init.headers = Object.assign({ "Content-Type": "application/json" }, init.headers || {});
+    var resp = await fetch(url, init);
+    if (resp.status === 401) {
+      window.location.replace("/login");
+      throw new Error("登录已过期，正在跳转登录页");
+    }
+    var payload = null;
+    try { payload = await resp.json(); } catch (err) { payload = null; }
+    if (!resp.ok) throw new Error(extractError(payload, resp.status));
+    return payload;
+  }
+
+  /* ---------------------------------------------------------------- 会话列表 */
+  async function loadConversations() {
+    try {
+      var data = await apiJson("/api/conversations");
+      state.conversations = data.items || [];
+    } catch (err) {
+      state.conversations = [];
+    }
+    renderConvList();
+  }
+
+  function renderConvList() {
+    var list = $("conv-list");
+    list.innerHTML = "";
+    state.conversations.forEach(function (item) {
+      var row = document.createElement("button");
+      row.type = "button";
+      row.className = "conv-item" + (item.id === state.convId ? " active" : "");
+      row.innerHTML = '<span class="conv-title"></span><span class="conv-del">✕</span>';
+      row.querySelector(".conv-title").textContent = item.title || "未命名对话";
+      row.addEventListener("click", function (event) {
+        if (event.target.classList.contains("conv-del")) {
+          event.stopPropagation();
+          removeConversation(item.id);
+          return;
+        }
+        openConversation(item.id);
+      });
+      list.appendChild(row);
+    });
+  }
+
+  async function removeConversation(id) {
+    try {
+      await apiJson("/api/conversations/" + id, { method: "DELETE" });
+    } catch (err) { /* 忽略 */ }
+    if (state.convId === id) newChat();
+    loadConversations();
+  }
+
+  async function openConversation(id) {
+    var detail;
+    try {
+      detail = await apiJson("/api/conversations/" + id);
+    } catch (err) {
+      return;
+    }
+    state.convId = id;
+    state.clarifications = [];
+    clearChat();
+    hide($("welcome"));
+    (detail.messages || []).forEach(function (message) {
+      if (message.role === "user") {
+        appendUser(message.payload.question || "");
+      } else {
+        renderAssistant(message.payload, false);
+      }
+    });
+    renderConvList();
+    scrollBottom();
+    closeSidebar();
+  }
+
+  function newChat() {
+    state.convId = null;
+    state.base = "";
+    state.clarifications = [];
+    clearChat();
+    show($("welcome"));
+    renderConvList();
+    $("question").focus();
+    closeSidebar();
+  }
+
+  function clearChat() {
+    state.charts.forEach(function (chart) {
+      try { chart.dispose(); } catch (err) { /* ignore */ }
+    });
+    state.charts = [];
+    $("chat").innerHTML = "";
+  }
+
+  /* ---------------------------------------------------------------- 消息渲染 */
+  function appendUser(text) {
     var wrap = document.createElement("div");
     wrap.className = "msg msg-user";
     var bubble = document.createElement("div");
@@ -61,7 +166,7 @@
     scrollBottom();
   }
 
-  function addBotBubble() {
+  function botBubble() {
     var wrap = document.createElement("div");
     wrap.className = "msg msg-bot";
     var avatar = document.createElement("div");
@@ -77,15 +182,15 @@
     return body;
   }
 
-  function addTyping(text) {
-    var body = addBotBubble();
+  function appendTyping(text) {
+    var body = botBubble();
     body.innerHTML =
       '<div class="typing"><span class="dots"><i></i><i></i><i></i></span>' +
       '<span class="typing-text">' + escapeHtml(text) + "</span></div>";
     return body.parentNode;
   }
 
-  function addSystemBubble(text) {
+  function appendSystem(text) {
     var wrap = document.createElement("div");
     wrap.className = "msg msg-system";
     wrap.textContent = text;
@@ -93,126 +198,19 @@
     scrollBottom();
   }
 
-  /* ---------------------------------------------------------------- 主流程 */
-  async function callAsk(question, clarifications) {
-    var resp = await fetch("/api/ask", {
-      method: "POST",
-      headers: { "Content-Type": "application/json" },
-      body: JSON.stringify({
-        question: question,
-        format: "json",
-        clarifications: clarifications || []
-      })
-    });
-    if (resp.status === 401) {
-      window.location.replace("/login");
-      throw new Error("登录已过期，正在跳转登录页");
-    }
-    var payload = null;
-    try { payload = await resp.json(); } catch (err) { payload = null; }
-    if (!resp.ok) throw new Error(extractError(payload, resp.status));
-    return payload;
-  }
-
-  function submitQuestion(text) {
-    var value = (text || "").trim();
-    if (!value || state.busy) return;
-    state.base = value;
-    state.clarifications = [];
-    addUserBubble(value);
-    $("question").value = "";
-    $("question").style.height = "auto";
-    runAgent();
-  }
-
-  async function runAgent() {
-    setBusy(true);
-    var typing = addTyping(
-      state.clarifications.length ? "按你补充的口径重新分析…" : "正在理解你的问题…"
-    );
-    try {
-      var data = await callAsk(state.base, state.clarifications);
-      typing.remove();
-      if (data.status === "clarify") {
-        renderClarify(data);
-      } else {
-        renderResult(data);
-      }
-    } catch (err) {
-      typing.remove();
-      renderError(err.message);
-    } finally {
-      setBusy(false);
-      scrollBottom();
+  function renderAssistant(payload, interactive) {
+    if (!payload) return;
+    if (payload.status === "clarify") {
+      appendClarify(payload, interactive);
+    } else if (payload.status === "ok") {
+      appendResult(payload, interactive);
+    } else {
+      appendError(payload.message || "请求失败");
     }
   }
 
-  /* ---------------------------------------------------------------- 澄清 */
-  function renderClarify(data) {
-    var info = data.clarify || {};
-    var body = addBotBubble();
-    var card = document.createElement("div");
-    card.className = "clarify-card";
-    card.innerHTML =
-      '<p class="clarify-kicker">开始之前，先确认一下</p>' +
-      '<h3>' + escapeHtml(info.question || "能再具体描述一下吗？") + "</h3>";
-
-    var options = document.createElement("div");
-    options.className = "clarify-options";
-    (info.options || []).forEach(function (option) {
-      var btn = document.createElement("button");
-      btn.type = "button";
-      btn.className = "clarify-option";
-      btn.textContent = option;
-      btn.addEventListener("click", function () { answer(option); });
-      options.appendChild(btn);
-    });
-    card.appendChild(options);
-
-    if ((info.missing || []).length) {
-      var missing = document.createElement("p");
-      missing.className = "clarify-missing";
-      missing.textContent = "缺少的信息：" + info.missing.join(" / ");
-      card.appendChild(missing);
-    }
-
-    var row = document.createElement("div");
-    row.className = "clarify-input-row";
-    var input = document.createElement("input");
-    input.type = "text";
-    input.maxLength = 120;
-    input.placeholder = "也可以直接补充说明…";
-    var send = document.createElement("button");
-    send.type = "button";
-    send.className = "primary sm";
-    send.textContent = "继续分析";
-    send.addEventListener("click", function () {
-      if (input.value.trim()) answer(input.value.trim());
-    });
-    input.addEventListener("keydown", function (event) {
-      if (event.key === "Enter" && input.value.trim()) {
-        event.preventDefault();
-        answer(input.value.trim());
-      }
-    });
-    row.appendChild(input);
-    row.appendChild(send);
-    card.appendChild(row);
-
-    body.appendChild(card);
-
-    function answer(value) {
-      state.clarifications.push({ question: info.question || "", answer: value });
-      addUserBubble(value);
-      options.querySelectorAll("button").forEach(function (btn) { btn.disabled = true; });
-      send.disabled = true;
-      input.disabled = true;
-      runAgent();
-    }
-  }
-
-  function renderError(message) {
-    var body = addBotBubble();
+  function appendError(message) {
+    var body = botBubble();
     var box = document.createElement("div");
     box.className = "bot-error";
     box.innerHTML =
@@ -227,9 +225,80 @@
     body.appendChild(box);
   }
 
-  /* ---------------------------------------------------------------- 结果卡片 */
-  function renderResult(data) {
-    var body = addBotBubble();
+  function appendClarify(payload, interactive) {
+    var info = payload.clarify || {};
+    var body = botBubble();
+    var card = document.createElement("div");
+    card.className = "clarify-card";
+    card.innerHTML =
+      '<p class="clarify-kicker">开始之前，先确认一下</p>' +
+      "<h3>" + escapeHtml(info.question || "能再具体描述一下吗？") + "</h3>";
+
+    var options = document.createElement("div");
+    options.className = "clarify-options";
+    (info.options || []).forEach(function (option) {
+      var btn = document.createElement("button");
+      btn.type = "button";
+      btn.className = "clarify-option";
+      btn.textContent = option;
+      if (!interactive) {
+        btn.disabled = true;
+      } else {
+        btn.addEventListener("click", function () { answer(option); });
+      }
+      options.appendChild(btn);
+    });
+    card.appendChild(options);
+
+    if ((info.missing || []).length) {
+      var missing = document.createElement("p");
+      missing.className = "clarify-missing";
+      missing.textContent = "缺少：" + info.missing.join(" / ");
+      card.appendChild(missing);
+    }
+
+    if (interactive) {
+      var row = document.createElement("div");
+      row.className = "clarify-input-row";
+      var input = document.createElement("input");
+      input.type = "text";
+      input.maxLength = 120;
+      input.placeholder = "也可以直接补充说明…";
+      var send = document.createElement("button");
+      send.type = "button";
+      send.className = "primary sm";
+      send.textContent = "继续";
+      send.addEventListener("click", function () {
+        if (input.value.trim()) answer(input.value.trim());
+      });
+      input.addEventListener("keydown", function (event) {
+        if (event.key === "Enter" && input.value.trim()) {
+          event.preventDefault();
+          answer(input.value.trim());
+        }
+      });
+      row.appendChild(input);
+      row.appendChild(send);
+      card.appendChild(row);
+    }
+
+    body.appendChild(card);
+
+    function answer(value) {
+      state.clarifications.push({ question: info.question || "", answer: value });
+      appendUser(value);
+      options.querySelectorAll("button").forEach(function (btn) { btn.disabled = true; });
+      runAgent();
+    }
+  }
+
+  function appendResult(payload, interactive) {
+    var body = botBubble();
+    body.appendChild(buildResultCard(payload, interactive));
+    scrollBottom();
+  }
+
+  function buildResultCard(data, interactive) {
     var card = document.createElement("div");
     card.className = "result-card";
 
@@ -239,9 +308,7 @@
     titleBlock.className = "result-title-block";
     titleBlock.innerHTML =
       '<span class="badge">' + escapeHtml(LAYOUT_LABELS[data.layout] || "综合分析") + "</span>" +
-      "<h3>" + escapeHtml(data.title || "分析结果") + "</h3>" +
-      '<p class="muted sm">' + (data.row_count || 0) + " 行 · " +
-      (data.elapsed_ms || 0) + " ms · " + escapeHtml(data.model || "") + "</p>";
+      "<h3>" + escapeHtml(data.title || "分析结果") + "</h3>";
     head.appendChild(titleBlock);
 
     var actions = document.createElement("div");
@@ -249,7 +316,7 @@
     var dl = document.createElement("button");
     dl.type = "button";
     dl.className = "ghost sm";
-    dl.textContent = "下载看板";
+    dl.textContent = "下载";
     dl.addEventListener("click", function () { downloadDashboard(data); });
     var copy = document.createElement("button");
     copy.type = "button";
@@ -300,19 +367,19 @@
       var details = document.createElement("details");
       details.className = "table-details";
       var summaryTag = document.createElement("summary");
-      summaryTag.textContent = "查看明细（" + (data.row_count || 0) + " 行）" +
-        (data.truncated ? " · 已截断" : "");
+      summaryTag.textContent = "明细 " + (data.row_count || 0) + " 行" +
+        (data.truncated ? "（已截断）" : "");
       details.appendChild(summaryTag);
       details.appendChild(buildTable(data.columns || [], data.rows || []));
       card.appendChild(details);
     }
 
-    if ((data.followups || []).length) {
+    if (interactive && (data.followups || []).length) {
       var followWrap = document.createElement("div");
       followWrap.className = "followup-row";
       var label = document.createElement("span");
       label.className = "followup-label";
-      label.textContent = "继续问：";
+      label.textContent = "继续问";
       followWrap.appendChild(label);
       var chips = document.createElement("div");
       chips.className = "chips inline";
@@ -321,7 +388,7 @@
         chip.type = "button";
         chip.className = "chip followup";
         chip.textContent = text;
-        chip.addEventListener("click", function () { submitQuestion(text); });
+        chip.addEventListener("click", function () { sendQuestion(text); });
         chips.appendChild(chip);
       });
       followWrap.appendChild(chips);
@@ -330,13 +397,10 @@
 
     var sqlDetails = document.createElement("details");
     sqlDetails.className = "sql-details";
-    sqlDetails.innerHTML =
-      "<summary>执行 SQL<span class='muted'> · " + escapeHtml(data.sql_reasoning || "") +
-      "</span></summary><pre>" + escapeHtml(data.sql || "") + "</pre>";
+    sqlDetails.innerHTML = "<summary>SQL</summary><pre>" + escapeHtml(data.sql || "") + "</pre>";
     card.appendChild(sqlDetails);
 
-    body.appendChild(card);
-    scrollBottom();
+    return card;
   }
 
   function buildTable(columns, rows) {
@@ -385,6 +449,50 @@
     return wrap;
   }
 
+  /* ---------------------------------------------------------------- 提问流程 */
+  async function sendQuestion(text) {
+    var value = (text || "").trim();
+    if (!value || state.busy) return;
+    state.base = value;
+    state.clarifications = [];
+    appendUser(value);
+    $("question").value = "";
+    $("question").style.height = "auto";
+
+    if (!state.convId) {
+      try {
+        var created = await apiJson("/api/conversations", { method: "POST", body: "{}" });
+        state.convId = created.conversation.id;
+        state.conversations.unshift(created.conversation);
+        renderConvList();
+      } catch (err) { /* 历史保存失败不影响提问 */ }
+    }
+    runAgent();
+  }
+
+  async function runAgent() {
+    setBusy(true);
+    var typing = appendTyping(state.clarifications.length ? "按你补充的口径重新分析…" : "正在理解你的问题…");
+    try {
+      var body = JSON.stringify({
+        question: state.base,
+        format: "json",
+        clarifications: state.clarifications,
+        conversation_id: state.convId
+      });
+      var payload = await apiJson("/api/ask", { method: "POST", body: body });
+      typing.remove();
+      renderAssistant(payload, true);
+      if (state.convId) loadConversations();
+    } catch (err) {
+      typing.remove();
+      appendError(err.message);
+    } finally {
+      setBusy(false);
+      scrollBottom();
+    }
+  }
+
   /* ---------------------------------------------------------------- 导出 */
   function tableToMarkdown(columns, rows, limit) {
     if (!columns.length || !rows.length) return "_（无数据）_";
@@ -420,7 +528,7 @@
       button.textContent = "已复制";
       setTimeout(function () { button.textContent = "复制"; }, 1400);
     } catch (err) {
-      button.textContent = "复制失败";
+      button.textContent = "失败";
       setTimeout(function () { button.textContent = "复制"; }, 1400);
     }
   }
@@ -440,7 +548,7 @@
             return "<td>" + escapeHtml(row[col] == null ? "-" : row[col]) + "</td>";
           }).join("") + "</tr>";
         }).join("") + "</tbody></table>"
-      : "<p class='muted'>无数据</p>";
+      : "<p>无数据</p>";
 
     var option = data.chart_option ? JSON.stringify(data.chart_option) : "null";
     var html = [
@@ -451,7 +559,7 @@
       "<style>",
       "body{margin:0;background:#f6f8fc;color:#16203a;font:14px/1.6 -apple-system,'Segoe UI','Microsoft YaHei',sans-serif}",
       ".wrap{max-width:1080px;margin:0 auto;padding:32px 20px 48px}",
-      "h1{font-size:24px;margin:0 0 6px}.q{color:#5b6b84;font-size:13px;margin:0 0 20px}",
+      "h1{font-size:24px;margin:0 0 18px}",
       ".kpis{display:grid;grid-template-columns:repeat(auto-fit,minmax(180px,1fr));gap:12px;margin-bottom:16px}",
       ".kpi{background:#fff;border:1px solid #e8eef8;border-radius:14px;padding:14px 16px}",
       ".k-label{font-size:12px;color:#6b7a94}.k-value{font-size:22px;font-weight:650;margin-top:4px}.k-hint{font-size:12px;color:#8794ab;margin-top:2px}",
@@ -463,8 +571,6 @@
       "#chart{height:360px}",
       "</style></head><body><div class='wrap'>",
       "<h1>" + escapeHtml(data.title || "数据看板") + "</h1>",
-      "<p class='q'>问：" + escapeHtml(data.question) + " · " + escapeHtml(data.model || "") +
-        " · " + (data.row_count || 0) + " 行</p>",
       kpiHtml ? "<div class='kpis'>" + kpiHtml + "</div>" : "",
       "<section><h2>结论</h2><div>" + renderMarkdown(data.summary_markdown || "") + "</div></section>",
       option !== "null" ? "<section><div id='chart'></div></section>" : "",
@@ -477,7 +583,7 @@
     var url = URL.createObjectURL(blob);
     var link = document.createElement("a");
     link.href = url;
-    link.download = (data.title || "data-dashboard") + ".html";
+    link.download = (data.title || "dashboard") + ".html";
     document.body.appendChild(link);
     link.click();
     document.body.removeChild(link);
@@ -485,22 +591,18 @@
   }
 
   /* ---------------------------------------------------------------- 数据集 */
-  function datasetLabel(dataset) {
-    if (!dataset) return "演示数据";
-    return dataset.name + " · " + dataset.rows + " 行";
-  }
-
-  function updateDatasetBadges(dataset) {
-    $("dataset-pill").textContent = datasetLabel(dataset);
-    $("dataset-label").textContent = dataset ? dataset.name : "演示数据";
-  }
-
   function openUpload() {
     $("upload-status").textContent = "";
     show($("upload-dialog"));
   }
-
   function closeUpload() { hide($("upload-dialog")); }
+
+  function updateDatasetBadges(dataset) {
+    $("dataset-pill").textContent = dataset
+      ? dataset.name + " · " + dataset.rows + " 行"
+      : "演示数据";
+    $("dataset-label").textContent = dataset ? dataset.name : "演示数据";
+  }
 
   async function uploadFile(file) {
     var status = $("upload-status");
@@ -523,7 +625,7 @@
       status.className = "upload-status ok";
       status.textContent = "已切换：" + dataset.name + "（" + dataset.rows + " 行 / " +
         dataset.tables.length + " 张表）";
-      addSystemBubble("数据集已切换为「" + dataset.name + "」，可以直接开始提问。");
+      appendSystem("数据集已切换为「" + dataset.name + "」，可以直接提问。");
       setTimeout(closeUpload, 700);
     } catch (err) {
       status.className = "upload-status error";
@@ -538,48 +640,50 @@
       updateDatasetBadges(null);
       status.className = "upload-status ok";
       status.textContent = "已恢复演示数据";
-      addSystemBubble("已恢复为演示数据。");
+      appendSystem("已恢复为演示数据。");
     } catch (err) {
       status.className = "upload-status error";
       status.textContent = "操作失败：" + err.message;
     }
   }
 
+  /* ---------------------------------------------------------------- 侧栏交互 */
+  function openSidebar() { $("sidebar").classList.add("open"); }
+  function closeSidebar() { $("sidebar").classList.remove("open"); }
+
   /* ---------------------------------------------------------------- 事件绑定 */
   function bind() {
-    $("submit").addEventListener("click", function () {
-      submitQuestion($("question").value);
-    });
+    $("submit").addEventListener("click", function () { sendQuestion($("question").value); });
 
     $("question").addEventListener("keydown", function (event) {
       if (event.key === "Enter" && !event.shiftKey) {
         event.preventDefault();
-        submitQuestion($("question").value);
+        sendQuestion($("question").value);
       }
     });
 
     $("question").addEventListener("input", function () {
       this.style.height = "auto";
-      this.style.height = Math.min(this.scrollHeight, 160) + "px";
+      this.style.height = Math.min(this.scrollHeight, 150) + "px";
     });
 
     $("examples").addEventListener("click", function (event) {
       var chip = event.target.closest(".chip");
       if (!chip) return;
-      submitQuestion(chip.textContent.trim());
+      sendQuestion(chip.textContent.trim());
     });
+
+    $("new-chat").addEventListener("click", newChat);
 
     ["welcome-upload", "btn-upload", "dataset-pill"].forEach(function (id) {
       var node = $(id);
       if (node) node.addEventListener("click", openUpload);
     });
-
     var inline = $("dataset-upload-inline");
     if (inline) inline.addEventListener("click", openUpload);
 
     $("upload-cancel").addEventListener("click", closeUpload);
     $("upload-reset").addEventListener("click", resetDataset);
-
     $("file-input").addEventListener("change", function () {
       if (this.files && this.files[0]) uploadFile(this.files[0]);
     });
@@ -606,6 +710,11 @@
       if (event.target === this) closeUpload();
     });
 
+    $("menu-btn").addEventListener("click", openSidebar);
+    $("sidebar").addEventListener("click", function (event) {
+      if (event.target === this) closeSidebar();
+    });
+
     window.addEventListener("resize", function () {
       state.charts.forEach(function (chart) { chart.resize(); });
     });
@@ -620,15 +729,23 @@
     }
   }
 
-  if (!document.getElementById("chat") || !document.getElementById("question")) {
-    document.body.insertAdjacentHTML(
-      "afterbegin",
-      '<div style="position:fixed;left:50%;top:16px;transform:translateX(-50%);z-index:99;' +
-        "padding:10px 16px;border-radius:12px;background:#fff3cd;color:#7a5b00;" +
-        'font:13px/1.5 sans-serif;box-shadow:0 8px 24px rgba(0,0,0,.12)">' +
-        "页面资源是旧版本，请按 Ctrl+F5 强制刷新</div>"
-    );
-  } else {
+  async function init() {
+    if (!document.getElementById("chat") || !document.getElementById("conv-list")) {
+      document.body.insertAdjacentHTML(
+        "afterbegin",
+        '<div style="position:fixed;left:50%;top:16px;transform:translateX(-50%);z-index:99;' +
+          "padding:10px 16px;border-radius:12px;background:#fff3cd;color:#7a5b00;" +
+          'font:13px/1.5 sans-serif;box-shadow:0 8px 24px rgba(0,0,0,.12)">' +
+          "页面资源是旧版本，请按 Ctrl+F5 强制刷新</div>"
+      );
+      return;
+    }
     bind();
+    await loadConversations();
+    if (state.conversations.length) {
+      openConversation(state.conversations[0].id);
+    }
   }
+
+  init();
 })();

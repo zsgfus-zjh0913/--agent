@@ -15,86 +15,94 @@
   <span class="orb orb-3"></span>
 </div>
 
-<header class="topbar glass">
-  <div class="brand">
-    <div class="logo">AI</div>
-    <div class="brand-text">
-      <h1>{{ app_title }}</h1>
-      <p>上传公司数据 · 直接对话 · 自动生成看板</p>
+<div class="app-shell">
+  <aside class="sidebar" id="sidebar">
+    <div class="sidebar-brand">
+      <div class="logo">AI</div>
+      <span>{{ app_title }}</span>
     </div>
-  </div>
-  <div class="topbar-meta">
-    <button id="dataset-pill" type="button" class="pill dataset" title="点击更换数据集">
-      {% if dataset %}
-      {{ dataset.name }} · {{ dataset.rows }} 行
-      {% else %}
-      演示数据
-      {% endif %}
-    </button>
-    {% if not has_key %}<span class="pill warn">未配置 API Key</span>{% endif %}
-    <div class="user-chip">
-      <span class="avatar">{{ user[:1] }}</span>
-      <span class="user-name">{{ user }}</span>
-      <button id="btn-logout" type="button" class="logout">退出</button>
+    <button id="new-chat" type="button" class="new-chat">＋ 新建对话</button>
+    <div id="conv-list" class="conv-list"></div>
+    <div class="sidebar-foot">
+      <button id="btn-logout" type="button" class="logout-link">退出登录</button>
     </div>
-  </div>
-</header>
+  </aside>
 
-<main class="chat-main">
-  <section id="chat" class="chat-stream"></section>
-
-  <section id="welcome" class="welcome">
-    <h2>把数据丢进来，然后直接问</h2>
-    <p class="muted">上传真实的 Excel / CSV，Agent 会按你的问题查这份数据并组织成看板；需求不明确时会先反问一句。</p>
-
-    <div class="welcome-grid">
-      <button id="welcome-upload" type="button" class="upload-card">
-        <span class="upload-plus">+</span>
-        <strong>上传数据文件</strong>
-        <span class="upload-sub">.xlsx / .csv · 多 sheet 自动拆表 · 最大 25 MB</span>
+  <div class="main-col">
+    <header class="topbar glass">
+      <button id="menu-btn" type="button" class="icon-btn menu-btn" title="历史对话">☰</button>
+      <button id="dataset-pill" type="button" class="pill dataset" title="点击更换数据集">
+        {% if dataset %}{{ dataset.name }} · {{ dataset.rows }} 行{% else %}演示数据{% endif %}
       </button>
-      <div class="dataset-summary">
-        <p class="summary-title">当前数据集</p>
-        {% if dataset %}
-        <p class="summary-name">{{ dataset.name }}</p>
-        <p class="summary-meta">{{ dataset.rows }} 行 · {{ dataset.tables | length }} 张表 · {{ dataset.created_at }}</p>
-        <p class="summary-tables">{% for table in dataset.table_meta %}<span class="table-tag">{{ table.name }} {{ table.rows }}行</span>{% endfor %}</p>
-        {% else %}
-        <p class="summary-name">演示数据</p>
-        <p class="summary-meta">6 区域 · 27 门店 · 570 条访店记录</p>
-        <p class="summary-tables"><button id="dataset-upload-inline" type="button" class="link-btn">上传真实数据 →</button></p>
-        {% endif %}
+      {% if not has_key %}<span class="pill warn">未配置 API Key</span>{% endif %}
+      <div class="topbar-right">
+        <span class="user-chip">
+          <span class="avatar">{{ user[:1] }}</span>
+          <span class="user-name">{{ user }}</span>
+        </span>
       </div>
-    </div>
+    </header>
 
-    <p class="welcome-label">或者先试试这些问法</p>
-    <div class="chips" id="examples">
-      {% for q in examples %}
-      <button type="button" class="chip">{{ q }}</button>
-      {% endfor %}
-    </div>
-  </section>
-</main>
+    <main class="chat-main">
+      <section id="chat" class="chat-stream"></section>
 
-<footer class="composer">
-  <div class="composer-inner">
-    <button id="btn-upload" type="button" class="icon-btn" title="上传数据文件">＋</button>
-    <textarea id="question" rows="1" maxlength="500" placeholder="问点什么，例如：本月各大区营业额排名"></textarea>
-    <button id="submit" type="button" class="primary">发送</button>
+      <section id="welcome" class="welcome">
+        <h2>把数据丢进来，然后直接问</h2>
+        <p class="muted">上传真实的 Excel / CSV，Agent 会按你的问题查这份数据，尽量把表里有价值的维度都放进看板。</p>
+
+        <div class="welcome-grid">
+          <button id="welcome-upload" type="button" class="upload-card">
+            <span class="upload-plus">+</span>
+            <strong>上传数据文件</strong>
+            <span class="upload-sub">.xlsx / .csv · 多 sheet 自动拆表</span>
+          </button>
+          <div class="dataset-summary">
+            <p class="summary-title">当前数据集</p>
+            {% if dataset %}
+            <p class="summary-name">{{ dataset.name }}</p>
+            <p class="summary-meta">{{ dataset.rows }} 行 · {{ dataset.tables | length }} 张表</p>
+            <p class="summary-tables">{% for table in dataset.table_meta %}<span class="table-tag">{{ table.name }} {{ table.rows }}行</span>{% endfor %}</p>
+            {% else %}
+            <p class="summary-name">演示数据</p>
+            <p class="summary-meta">6 区域 · 27 门店 · 570 条访店</p>
+            <p class="summary-tables"><button id="dataset-upload-inline" type="button" class="link-btn">上传真实数据 →</button></p>
+            {% endif %}
+          </div>
+        </div>
+
+        {% if dataset %}
+        <p class="welcome-label">已切换到你的数据，直接问就行，例如「按州省统计门店数与周销」</p>
+        <div class="chips" id="examples"></div>
+        {% else %}
+        <p class="welcome-label">试试这些问法</p>
+        <div class="chips" id="examples">
+          {% for q in examples %}
+          <button type="button" class="chip">{{ q }}</button>
+          {% endfor %}
+        </div>
+        {% endif %}
+      </section>
+    </main>
+
+    <footer class="composer">
+      <div class="composer-inner">
+        <button id="btn-upload" type="button" class="icon-btn" title="上传数据文件">＋</button>
+        <textarea id="question" rows="1" maxlength="500" placeholder="问点什么，例如：本月各大区营业额排名"></textarea>
+        <button id="submit" type="button" class="primary">发送</button>
+      </div>
+      <p class="composer-hint">Enter 发送 · Shift+Enter 换行 · 数据：<span id="dataset-label">{% if dataset %}{{ dataset.name }}{% else %}演示数据{% endif %}</span></p>
+    </footer>
   </div>
-  <p class="composer-hint">
-    Enter 发送 · Shift+Enter 换行 · 数据：<span id="dataset-label">{% if dataset %}{{ dataset.name }}{% else %}演示数据{% endif %}</span>
-  </p>
-</footer>
+</div>
 
 <div id="upload-dialog" class="dialog hidden">
   <div class="dialog-card">
     <h3>上传真实数据</h3>
-    <p class="muted">支持 Excel（多 sheet 会拆成多张表）与 CSV（自动识别编码与分隔符）。上传后立即切换为当前数据集，业务库保持只读。</p>
+    <p class="muted">支持 Excel（多 sheet 拆成多张表）与 CSV（自动识别编码与分隔符）。上传后立即切换为当前数据集。</p>
     <label class="dropzone" id="dropzone">
       <input type="file" id="file-input" accept=".csv,.txt,.xlsx,.xlsm" hidden>
       <span class="dropzone-title">点击选择文件，或拖到这里</span>
-      <span class="dropzone-sub">第一行作为表头；数字列会自动识别为数值类型</span>
+      <span class="dropzone-sub">第一行作为表头；数字列自动识别为数值</span>
     </label>
     <p id="upload-status" class="upload-status"></p>
     <div class="dialog-actions">

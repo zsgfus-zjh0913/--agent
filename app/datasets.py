@@ -123,6 +123,20 @@ def _infer_column(values: list[Any]) -> str:
     return "REAL" if has_float else "INTEGER"
 
 
+def _pick_header_index(rows: list[list[Any]]) -> int:
+    """跳过合并单元格的标题行：选前几行里「有内容的列数最多、且不是长句」的那一行作表头。"""
+    best_index, best_score = 0, -1
+    for index, row in enumerate(rows[:6]):
+        filled = [cell for cell in row if cell is not None and str(cell).strip()]
+        if len(filled) < 2:
+            continue
+        longest = max(len(str(cell)) for cell in filled)
+        score = len(filled) - (2 if longest > 40 else 0)
+        if score > best_score:
+            best_index, best_score = index, score
+    return best_index
+
+
 def _build_table(name: str, header: list[str], data_rows: list[list[Any]]) -> dict[str, Any]:
     columns = _dedupe(header)
     width = len(columns)
@@ -174,9 +188,13 @@ def _parse_xlsx(content: bytes, stem: str) -> list[dict[str, Any]]:
             rows = [row for row in rows if any(cell is not None and str(cell).strip() for cell in row)]
             if len(rows) < 2:
                 continue
-            header = [str(cell) if cell is not None else "" for cell in rows[0]]
+            header_index = _pick_header_index(rows)
+            header = [str(cell) if cell is not None else "" for cell in rows[header_index]]
+            data_rows = rows[header_index + 1:]
+            if not data_rows:
+                continue
             table_name = _slug(f"{stem}_{sheet.title}" if len(workbook.worksheets) > 1 else stem)
-            tables.append(_build_table(table_name, header, rows[1:]))
+            tables.append(_build_table(table_name, header, data_rows))
     finally:
         workbook.close()
 
