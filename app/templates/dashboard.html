@@ -1,0 +1,109 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>{{ title }} · 数据看板</title>
+<link rel="stylesheet" href="/static/style.css">
+<script src="https://cdn.jsdelivr.net/npm/echarts@5.5.1/dist/echarts.min.js"></script>
+<script src="https://cdn.jsdelivr.net/npm/marked@12.0.2/marked.min.js"></script>
+</head>
+<body class="dash-body">
+<div class="backdrop" aria-hidden="true">
+  <span class="orb orb-1"></span>
+  <span class="orb orb-2"></span>
+  <span class="orb orb-3"></span>
+</div>
+
+<header class="dash-head">
+  <p class="dash-kicker">AI 数据看板 · {{ layout }}</p>
+  <h1>{{ title }}</h1>
+  <p class="dash-q">问：{{ question }}</p>
+  <div class="dash-meta">
+    <span class="pill plain">模型 {{ model }}</span>
+    <span class="pill plain">{{ row_count }} 行{% if truncated %} · 已截断{% endif %}</span>
+    <span class="pill plain">{{ elapsed_ms }} ms</span>
+    <span class="pill plain">{{ generated_at }}</span>
+  </div>
+</header>
+
+<main class="dash-main">
+  {% if kpis %}
+  <div class="kpi-row">
+    {% for kpi in kpis %}
+    <div class="kpi-card {{ 'trend-' + kpi.trend if kpi.trend else '' }}">
+      <p class="kpi-label">{{ kpi.label }}</p>
+      <p class="kpi-value">{{ kpi.value }}</p>
+      {% if kpi.hint %}<p class="kpi-hint">{{ kpi.hint }}</p>{% endif %}
+    </div>
+    {% endfor %}
+  </div>
+  {% endif %}
+
+  <section class="card">
+    <h2 class="card-title">结论</h2>
+    <div id="summary" class="markdown"></div>
+  </section>
+
+  {% if chart_option_json != 'null' %}
+  <section class="card">
+    <div id="chart" class="chart-box"></div>
+  </section>
+  {% endif %}
+
+  <section class="card">
+    <h2 class="card-title">明细数据 <span class="muted">（{{ row_count }} 行）</span></h2>
+    <div class="table-wrap">
+      <table class="data-table">
+        <thead>
+          <tr>{% for col in columns %}<th>{{ col }}</th>{% endfor %}</tr>
+        </thead>
+        <tbody>
+          {% for row in rows %}
+          <tr>{% for col in columns %}<td>{{ row[col] if row[col] is not none else '-' }}</td>{% endfor %}</tr>
+          {% endfor %}
+        </tbody>
+      </table>
+    </div>
+  </section>
+
+  <section class="card">
+    <h2 class="card-title">执行 SQL</h2>
+    {% if sql_reasoning %}<p class="muted">{{ sql_reasoning }}</p>{% endif %}
+    <pre class="sql-block">{{ sql }}</pre>
+  </section>
+
+  {% if followups %}
+  <section class="card">
+    <h2 class="card-title">可以继续问</h2>
+    <ul class="followup-list">{% for item in followups %}<li>{{ item }}</li>{% endfor %}</ul>
+  </section>
+  {% endif %}
+</main>
+
+<footer class="dash-foot">由报表 Agent 自动生成 · 数据以查询结果为准</footer>
+
+<script type="application/json" id="chart-data">{{ chart_option_json | safe }}</script>
+<script>
+(function () {
+  var summaryEl = document.getElementById('summary');
+  var rawMarkdown = {{ summary_markdown | tojson }};
+  if (window.marked) {
+    summaryEl.innerHTML = window.marked.parse(rawMarkdown);
+  } else {
+    summaryEl.innerHTML = '<pre class="plain-md"></pre>';
+    summaryEl.querySelector('pre').textContent = rawMarkdown;
+  }
+
+  var chartEl = document.getElementById('chart');
+  var optionText = document.getElementById('chart-data');
+  if (chartEl && optionText && window.echarts) {
+    var option = JSON.parse(optionText.textContent);
+    var chart = window.echarts.init(chartEl);
+    chart.setOption(option);
+    window.addEventListener('resize', function () { chart.resize(); });
+  }
+})();
+</script>
+</body>
+</html>

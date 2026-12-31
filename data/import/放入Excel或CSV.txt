@@ -1,0 +1,5 @@
+说明：把要分析的 Excel(.xlsx) / CSV 文件放到本目录，然后运行
+
+    .venv\Scripts\python.exe scripts/import_data.py
+
+会自动在本目录上一级生成 data/business.db，并把 .env 的 DB_PATH 指过去即可。

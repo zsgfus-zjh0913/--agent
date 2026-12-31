@@ -1,0 +1,67 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>注册 · {{ app_title }}</title>
+<link rel="stylesheet" href="/static/style.css">
+</head>
+<body class="login-body">
+<div class="backdrop" aria-hidden="true">
+  <span class="orb orb-1"></span>
+  <span class="orb orb-2"></span>
+  <span class="orb orb-3"></span>
+</div>
+
+<main class="login-shell">
+  <aside class="login-aside">
+    <div class="logo">AI</div>
+    <h1>注册一个账号，<br>开始你的数据问答</h1>
+    <p>手机号作为账号，密码加密存储，仅本人可登录</p>
+    <ul class="aside-list">
+      <li><i>1</i>注册后立即可以提问</li>
+      <li><i>2</i>密码只保存哈希，不可还原</li>
+      <li><i>3</i>查询全程只读，不改动业务数据</li>
+    </ul>
+  </aside>
+
+  <section class="login-form">
+    <h2>创建账号</h2>
+    <p class="sub">手机号即账号，密码至少 8 位。</p>
+
+    <div id="register-error" class="login-error hidden"></div>
+
+    <form id="register-form" autocomplete="on" novalidate>
+      <div class="field">
+        <label for="phone">手机号</label>
+        <input id="phone" name="phone" type="tel" inputmode="numeric" maxlength="11"
+               placeholder="请输入 11 位手机号" autocomplete="username" required>
+      </div>
+      <div class="field">
+        <label for="password">密码</label>
+        <div class="pw-wrap">
+          <input id="password" name="password" type="password" maxlength="64"
+                 placeholder="至少 8 位，建议字母 + 数字" autocomplete="new-password" required>
+          <button type="button" class="pw-toggle" data-target="password">显示</button>
+        </div>
+      </div>
+      <div class="field">
+        <label for="confirm">确认密码</label>
+        <div class="pw-wrap">
+          <input id="confirm" name="confirm" type="password" maxlength="64"
+                 placeholder="请再次输入密码" autocomplete="new-password" required>
+          <button type="button" class="pw-toggle" data-target="confirm">显示</button>
+        </div>
+      </div>
+      <button id="register-submit" class="btn-primary" type="submit">注册</button>
+    </form>
+
+    <p class="login-foot">
+      已有账号？<a href="/login">返回登录</a>
+    </p>
+  </section>
+</main>
+
+<script src="/static/register.js"></script>
+</body>
+</html>

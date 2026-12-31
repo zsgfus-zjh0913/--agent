@@ -1,0 +1,151 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>{{ app_title }}</title>
+<link rel="stylesheet" href="/static/style.css">
+<script src="https://cdn.jsdelivr.net/npm/echarts@5.5.1/dist/echarts.min.js"></script>
+<script src="https://cdn.jsdelivr.net/npm/marked@12.0.2/marked.min.js"></script>
+</head>
+<body>
+<div class="backdrop" aria-hidden="true">
+  <span class="orb orb-1"></span>
+  <span class="orb orb-2"></span>
+  <span class="orb orb-3"></span>
+</div>
+
+<header class="topbar glass">
+  <div class="brand">
+    <div class="logo">AI</div>
+    <div class="brand-text">
+      <h1>{{ app_title }}</h1>
+      <p>自然语言提问 · 自动生成 SQL · 汇总数据与图表看板</p>
+    </div>
+  </div>
+  <div class="topbar-meta">
+    <span class="pill ok">DeepSeek · {{ model }}</span>
+    <span class="pill {{ 'ok' if db_ready else 'warn' }}">{{ '数据就绪' if db_ready else '无数据库' }}</span>
+    {% if not has_key %}<span class="pill warn">未配置 API Key</span>{% endif %}
+    <div class="user-chip">
+      <span class="avatar">{{ user[:1] }}</span>
+      <span class="user-name">{{ user }}</span>
+      <button id="btn-logout" type="button" class="logout">退出</button>
+    </div>
+  </div>
+</header>
+
+<main class="layout">
+  <section class="query-card card">
+    <form id="ask-form" autocomplete="off">
+      <label class="field-label" for="question">用一句话描述你想看的数据</label>
+      <div class="input-row">
+        <textarea id="question" rows="2" maxlength="500"
+          placeholder="例如：统计这个月各个区域的访店数量"></textarea>
+        <button id="submit" class="primary" type="submit">生成看板</button>
+      </div>
+      <div class="chips" id="examples">
+        {% for q in examples %}
+        <button type="button" class="chip">{{ q }}</button>
+        {% endfor %}
+      </div>
+      {% if not has_key %}
+      <div class="notice">
+        未检测到 DEEPSEEK_API_KEY：请复制 <code>.env.example</code> 为 <code>.env</code> 并填入 Key，然后重启服务。
+      </div>
+      {% endif %}
+    </form>
+  </section>
+
+  <section id="empty" class="empty-state">
+    <div class="empty-icon"></div>
+    <h2>问一句话，得到一份可分享的数据看板</h2>
+    <p>Agent 会先判断需求是否清晰，必要时反问你一句，再查库并组织成对应的看板版式。</p>
+    <div class="flow">
+      <span>提问</span><i></i><span>澄清</span><i></i><span>SQL</span><i></i><span>看板</span>
+    </div>
+  </section>
+
+  <section id="loading" class="loading hidden">
+    <div class="spinner"></div>
+    <div>
+      <p id="loading-text">正在理解你的问题…</p>
+      <p class="muted">通常需要 5–15 秒，请稍候</p>
+    </div>
+  </section>
+
+  <section id="error" class="error-box hidden"></section>
+
+  <section id="clarify" class="clarify-card hidden">
+    <div class="clarify-mark">?</div>
+    <div class="clarify-body">
+      <p class="clarify-kicker">开始之前，先确认一下</p>
+      <h3 id="clarify-question"></h3>
+      <div id="clarify-options" class="clarify-options"></div>
+      <div class="clarify-input-row">
+        <input id="clarify-input" type="text" maxlength="120" placeholder="也可以直接补充说明…">
+        <button id="clarify-submit" class="primary sm" type="button">继续分析</button>
+      </div>
+      <p id="clarify-missing" class="muted"></p>
+    </div>
+  </section>
+
+  <section id="result" class="result hidden">
+    <div class="result-head">
+      <div class="result-title-block">
+        <span id="layout-badge" class="badge">综合分析</span>
+        <h2 id="result-title">分析结果</h2>
+        <p id="result-question" class="muted"></p>
+      </div>
+      <div class="result-actions">
+        <button type="button" id="btn-html" class="ghost">下载看板</button>
+        <button type="button" id="btn-markdown" class="ghost">复制 Markdown</button>
+      </div>
+    </div>
+
+    <div id="kpi-row" class="kpi-row hidden"></div>
+
+    <div class="grid" id="result-grid">
+      <section class="card summary-card" id="summary-card">
+        <h3 class="card-title">结论</h3>
+        <div id="summary" class="markdown"></div>
+      </section>
+
+      <section class="card chart-card hidden" id="chart-card">
+        <div class="chart-head">
+          <h3 class="card-title" id="chart-title">图表</h3>
+          <div class="segmented hidden" id="chart-type-switch">
+            <button type="button" data-type="bar">柱状</button>
+            <button type="button" data-type="line">折线</button>
+          </div>
+        </div>
+        <div id="chart" class="chart-box"></div>
+      </section>
+    </div>
+
+    <section class="card" id="table-card">
+      <h3 class="card-title">明细 <span id="table-count" class="muted"></span></h3>
+      <div class="table-wrap" id="table-wrap"></div>
+    </section>
+
+    <section class="followup-row hidden" id="followup-row">
+      <span class="followup-label">继续问：</span>
+      <div id="followup-chips" class="chips inline"></div>
+    </section>
+
+    <details class="card sql-details" id="sql-details">
+      <summary>查看执行 SQL <span id="sql-summary" class="muted"></span></summary>
+      <p id="sql-reasoning" class="muted"></p>
+      <pre id="sql-code" class="sql-block"></pre>
+    </details>
+  </section>
+</main>
+
+<footer class="page-foot">
+  FastAPI · LangChain · DeepSeek · SQLite 只读查询（仅允许单条 SELECT） ·
+  <a href="/docs" target="_blank" rel="noreferrer">接口文档</a>
+</footer>
+
+<script src="/static/app.js"></script>
+</body>
+</html>

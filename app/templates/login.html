@@ -1,0 +1,62 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>登录 · {{ app_title }}</title>
+<link rel="stylesheet" href="/static/style.css">
+</head>
+<body class="login-body">
+<div class="backdrop" aria-hidden="true">
+  <span class="orb orb-1"></span>
+  <span class="orb orb-2"></span>
+  <span class="orb orb-3"></span>
+</div>
+
+<main class="login-shell">
+  <aside class="login-aside">
+    <div class="logo">AI</div>
+    <h1>用一句话，<br>得到一份数据看板</h1>
+    <p>自然语言提问 · 自动生成 SQL · 汇总数据与图表</p>
+    <ul class="aside-list">
+      <li><i>1</i>把问题翻译成只读 SQL</li>
+      <li><i>2</i>在业务库上实时取数</li>
+      <li><i>3</i>由大模型给出结论与图表</li>
+    </ul>
+  </aside>
+
+  <section class="login-form">
+    <h2>欢迎回来</h2>
+    <p class="sub">使用手机号登录，会话有效期 {{ 12 }} 小时。</p>
+
+    {% if registered %}
+    <div class="login-ok">注册成功，请使用刚才的手机号和密码登录</div>
+    {% endif %}
+    <div id="login-error" class="login-error hidden"></div>
+
+    <form id="login-form" autocomplete="on" novalidate>
+      <div class="field">
+        <label for="phone">手机号</label>
+        <input id="phone" name="phone" type="tel" inputmode="numeric" maxlength="11"
+               placeholder="请输入 11 位手机号" autocomplete="username" required>
+      </div>
+      <div class="field">
+        <label for="password">密码</label>
+        <div class="pw-wrap">
+          <input id="password" name="password" type="password" maxlength="64"
+                 placeholder="请输入密码" autocomplete="current-password" required>
+          <button type="button" class="pw-toggle" data-target="password">显示</button>
+        </div>
+      </div>
+      <button id="login-submit" class="btn-primary" type="submit">登录</button>
+    </form>
+
+    <p class="login-foot">
+      还没有账号？<a href="/register">立即注册</a>
+    </p>
+  </section>
+</main>
+
+<script src="/static/login.js"></script>
+</body>
+</html>

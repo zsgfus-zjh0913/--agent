@@ -1,0 +1,298 @@
+"""HTTP 接口层：注册、登录、问答、报表、HTML 看板、Schema 与示例。"""
+
+from __future__ import annotations
+
+import json
+
+from fastapi import APIRouter, Depends, HTTPException, Query, Request
+from fastapi.responses import (
+    HTMLResponse,
+    JSONResponse,
+    PlainTextResponse,
+    RedirectResponse,
+    Response,
+)
+from fastapi.templating import Jinja2Templates
+from pydantic import BaseModel, Field
+
+from .. import __version__
+from ..agent.reporter import ClarifyRequest, run_agent
+from ..auth import COOKIE_NAME, create_token, current_user, require_user
+from ..config import PROJECT_ROOT, get_settings
+from ..db import db_ready, describe_schema, table_preview
+from ..errors import (
+    AgentError,
+    LLMOutputError,
+    MissingAPIKeyError,
+    QueryExecutionError,
+    SQLGuardError,
+)
+from ..render import dashboard_context, result_to_dict, to_markdown
+from ..schemas import AskRequest, AskResponse, ClarifyInfo, ClarifyTurn
+from ..users import (
+    UserError,
+    UserExistsError,
+    authenticate,
+    create_user,
+    mask_phone,
+    validate_phone,
+)
+
+templates = Jinja2Templates(directory=str(PROJECT_ROOT / "app" / "templates"))
+router = APIRouter()
+
+EXAMPLE_QUESTIONS = [
+    "统计这个月各个区域的访店数量",
+    "本月各访店类型的次数和占比",
+    "近三个月各区域的平均访店评分，按评分从高到低排序",
+    "列出待跟进访店记录最多的 5 家门店及店长",
+    "最近 30 天各城市的访店次数和发现问题总数",
+    "华东大区最近 6 个月的访店次数趋势",
+    "本月各大区营业额（万元）与访店次数对比",
+    "找出评分最低的 5 次访店记录",
+]
+
+
+def load_examples() -> list[str]:
+    """优先使用 data/examples.json（接入真实数据后可按字段定制）。"""
+    path = PROJECT_ROOT / "data" / "examples.json"
+    if path.exists():
+        try:
+            data = json.loads(path.read_text(encoding="utf-8"))
+            if isinstance(data, list) and data and all(isinstance(item, str) for item in data):
+                return data
+        except (OSError, json.JSONDecodeError):
+            pass
+    return EXAMPLE_QUESTIONS
+
+
+def _clarify_response(question: str, outcome: ClarifyRequest) -> JSONResponse:
+    payload = AskResponse(
+        status="clarify",
+        question=question,
+        clarify=ClarifyInfo(
+            question=outcome.clarify_question,
+            options=outcome.options,
+            missing=outcome.missing,
+        ),
+        elapsed_ms=outcome.elapsed_ms,
+        model=outcome.model,
+    )
+    return JSONResponse(payload.model_dump())
+
+
+def _run(
+    question: str,
+    fmt: str,
+    max_rows: int | None,
+    clarifications: list[ClarifyTurn] | None = None,
+) -> Response:
+    try:
+        result = run_agent(question, max_rows=max_rows, clarifications=clarifications)
+    except MissingAPIKeyError as exc:
+        raise HTTPException(status_code=503, detail=str(exc)) from exc
+    except LLMOutputError as exc:
+        raise HTTPException(status_code=422, detail=str(exc)) from exc
+    except (SQLGuardError, QueryExecutionError) as exc:
+        raise HTTPException(status_code=422, detail=str(exc)) from exc
+    except AgentError as exc:
+        raise HTTPException(status_code=500, detail=str(exc)) from exc
+
+    if isinstance(result, ClarifyRequest):
+        return _clarify_response(question, result)
+
+    if fmt == "markdown":
+        return PlainTextResponse(to_markdown(result), media_type="text/markdown; charset=utf-8")
+    if fmt == "html":
+        html = templates.get_template("dashboard.html").render(**dashboard_context(result))
+        return HTMLResponse(html)
+    return AskResponse(**result_to_dict(result))
+
+
+class LoginRequest(BaseModel):
+    phone: str = Field(min_length=1, max_length=20, description="手机号")
+    password: str = Field(min_length=1, max_length=64, description="密码")
+
+
+class RegisterRequest(LoginRequest):
+    confirm_password: str = Field(min_length=1, max_length=64, description="确认密码")
+
+
+def _auth_page(request: Request, template: str, context: dict) -> Response:
+    settings = get_settings()
+    return templates.TemplateResponse(
+        request,
+        template,
+        {
+            "app_title": settings.app_title,
+            "model": settings.deepseek_model,
+            "db_ready": db_ready(),
+            "has_key": bool(settings.deepseek_api_key)
+            and not settings.deepseek_api_key.startswith("sk-xxx"),
+            **context,
+        },
+    )
+
+
+@router.get("/login", response_class=HTMLResponse)
+def login_page(request: Request) -> Response:
+    if current_user(request):
+        return RedirectResponse("/", status_code=302)
+    return _auth_page(request, "login.html", {"registered": request.query_params.get("registered") == "1"})
+
+
+@router.get("/register", response_class=HTMLResponse)
+def register_page(request: Request) -> Response:
+    if current_user(request):
+        return RedirectResponse("/", status_code=302)
+    return _auth_page(request, "register.html", {})
+
+
+@router.post("/api/register")
+def register(payload: RegisterRequest) -> Response:
+    try:
+        phone = validate_phone(payload.phone)
+        if payload.password != payload.confirm_password:
+            raise UserError("两次输入的密码不一致")
+        create_user(phone, payload.password)
+    except UserExistsError as exc:
+        return JSONResponse({"detail": str(exc)}, status_code=409)
+    except UserError as exc:
+        return JSONResponse({"detail": str(exc)}, status_code=400)
+    return JSONResponse({"ok": True, "redirect": "/login?registered=1", "phone": mask_phone(phone)})
+
+
+@router.post("/api/login")
+def login(payload: LoginRequest) -> Response:
+    try:
+        phone = validate_phone(payload.phone)
+    except UserError as exc:
+        return JSONResponse({"detail": str(exc)}, status_code=400)
+
+    user = authenticate(phone, payload.password)
+    if not user:
+        return JSONResponse({"detail": "手机号或密码不正确"}, status_code=401)
+
+    settings = get_settings()
+    response = JSONResponse(
+        {"ok": True, "redirect": "/", "phone": mask_phone(user["phone"])}
+    )
+    response.set_cookie(
+        COOKIE_NAME,
+        create_token(user_id=user["id"], phone=user["phone"]),
+        httponly=True,
+        samesite="lax",
+        max_age=max(1, settings.session_ttl_hours) * 3600,
+        path="/",
+    )
+    return response
+
+
+@router.post("/api/logout")
+def logout() -> Response:
+    response = JSONResponse({"ok": True, "redirect": "/login"})
+    response.delete_cookie(COOKIE_NAME, path="/")
+    return response
+
+
+@router.get("/", response_class=HTMLResponse)
+def index(request: Request) -> Response:
+    claims = current_user(request)
+    if not claims:
+        return RedirectResponse("/login", status_code=302)
+    settings = get_settings()
+    return templates.TemplateResponse(
+        request,
+        "index.html",
+        {
+            "app_title": settings.app_title,
+            "model": settings.deepseek_model,
+            "examples": load_examples(),
+            "db_ready": db_ready(),
+            "db_path": str(settings.db_file),
+            "has_key": bool(settings.deepseek_api_key)
+            and not settings.deepseek_api_key.startswith("sk-xxx"),
+            "user": mask_phone(claims["phone"]),
+        },
+    )
+
+
+@router.get("/api/health")
+def health() -> dict:
+    settings = get_settings()
+    tables: list[str] = []
+    if db_ready():
+        try:
+            tables = describe_schema().tables
+        except Exception:  # pragma: no cover - 仅用于健康检查
+            tables = []
+    return {
+        "status": "ok",
+        "version": __version__,
+        "model": settings.deepseek_model,
+        "db": str(settings.db_file),
+        "db_ready": db_ready(),
+        "tables": tables,
+        "has_key": bool(settings.deepseek_api_key)
+        and not settings.deepseek_api_key.startswith("sk-xxx"),
+    }
+
+
+@router.get("/api/me")
+def me(claims: dict = Depends(require_user)) -> dict:
+    return {"phone": mask_phone(claims["phone"])}
+
+
+@router.get("/api/examples")
+def examples(claims: dict = Depends(require_user)) -> dict:
+    return {"examples": load_examples()}
+
+
+@router.get("/api/schema")
+def schema(claims: dict = Depends(require_user)) -> dict:
+    info = describe_schema()
+    return {"tables": info.tables, "ddl": info.ddl}
+
+
+@router.get("/api/tables/{table}")
+def preview(
+    table: str,
+    limit: int = Query(default=5, ge=1, le=50),
+    claims: dict = Depends(require_user),
+) -> dict:
+    try:
+        result = table_preview(table, limit)
+    except QueryExecutionError as exc:
+        raise HTTPException(status_code=404, detail=str(exc)) from exc
+    return {
+        "table": table,
+        "columns": result.columns,
+        "rows": result.rows,
+        "row_count": result.row_count,
+    }
+
+
+@router.post("/api/ask", response_model=AskResponse)
+def ask(request: AskRequest, claims: dict = Depends(require_user)) -> Response:
+    return _run(request.question, request.format, request.max_rows, request.clarifications)
+
+
+@router.get("/api/ask", response_model=AskResponse)
+def ask_get(
+    question: str = Query(min_length=2, max_length=500),
+    format: str = Query(default="json", pattern="^(json|markdown|html)$"),
+    max_rows: int | None = Query(default=None, ge=1, le=5000),
+    claims: dict = Depends(require_user),
+) -> Response:
+    """便于浏览器直接访问 / 分享链接的 GET 版本。"""
+    return _run(question, format, max_rows)
+
+
+@router.get("/api/dashboard", response_class=HTMLResponse)
+def dashboard(
+    question: str = Query(min_length=2, max_length=500),
+    max_rows: int | None = Query(default=None, ge=1, le=5000),
+    claims: dict = Depends(require_user),
+) -> Response:
+    """一句话直接返回可保存分享的独立 HTML 看板。"""
+    return _run(question, "html", max_rows)
