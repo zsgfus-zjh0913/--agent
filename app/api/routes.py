@@ -4,7 +4,7 @@ from __future__ import annotations
 
 import json
 
-from fastapi import APIRouter, Depends, HTTPException, Query, Request
+from fastapi import APIRouter, Depends, File, HTTPException, Query, Request, UploadFile
 from fastapi.responses import (
     HTMLResponse,
     JSONResponse,
@@ -19,7 +19,8 @@ from .. import __version__
 from ..agent.reporter import ClarifyRequest, run_agent
 from ..auth import COOKIE_NAME, create_token, current_user, require_user
 from ..config import PROJECT_ROOT, get_settings
-from ..db import db_ready, describe_schema, table_preview
+from ..datasets import DatasetError, active_dataset, reset_dataset, save_dataset
+from ..db import active_db_file, db_ready, describe_schema, table_preview
 from ..errors import (
     AgentError,
     LLMOutputError,
@@ -39,6 +40,19 @@ from ..users import (
 )
 
 templates = Jinja2Templates(directory=str(PROJECT_ROOT / "app" / "templates"))
+
+
+def _asset_version() -> str:
+    """用静态资源最新修改时间做版本号，改版后浏览器必然重新拉取。"""
+    static_dir = PROJECT_ROOT / "app" / "static"
+    try:
+        latest = max(p.stat().st_mtime for p in static_dir.glob("*") if p.is_file())
+    except (OSError, ValueError):
+        latest = 0.0
+    return str(int(latest))
+
+
+templates.env.globals["asset_version"] = _asset_version()
 router = APIRouter()
 
 EXAMPLE_QUESTIONS = [
@@ -209,7 +223,8 @@ def index(request: Request) -> Response:
             "model": settings.deepseek_model,
             "examples": load_examples(),
             "db_ready": db_ready(),
-            "db_path": str(settings.db_file),
+            "db_path": str(active_db_file()),
+            "dataset": active_dataset(),
             "has_key": bool(settings.deepseek_api_key)
             and not settings.deepseek_api_key.startswith("sk-xxx"),
             "user": mask_phone(claims["phone"]),
@@ -230,12 +245,37 @@ def health() -> dict:
         "status": "ok",
         "version": __version__,
         "model": settings.deepseek_model,
-        "db": str(settings.db_file),
+        "db": str(active_db_file()),
+        "dataset": (active_dataset() or {}).get("name"),
         "db_ready": db_ready(),
         "tables": tables,
         "has_key": bool(settings.deepseek_api_key)
         and not settings.deepseek_api_key.startswith("sk-xxx"),
     }
+
+
+@router.get("/api/dataset")
+def dataset_info(claims: dict = Depends(require_user)) -> dict:
+    return {"active": active_dataset()}
+
+
+@router.post("/api/upload")
+async def upload_dataset(
+    file: UploadFile = File(...),
+    claims: dict = Depends(require_user),
+) -> Response:
+    content = await file.read()
+    try:
+        manifest = save_dataset(file.filename or "data.csv", content)
+    except DatasetError as exc:
+        return JSONResponse({"detail": str(exc)}, status_code=400)
+    return JSONResponse({"ok": True, "dataset": manifest})
+
+
+@router.post("/api/dataset/reset")
+def dataset_reset(claims: dict = Depends(require_user)) -> dict:
+    reset_dataset()
+    return {"ok": True}
 
 
 @router.get("/api/me")

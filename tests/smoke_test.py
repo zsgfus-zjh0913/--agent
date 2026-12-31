@@ -22,6 +22,13 @@ os.environ["AUTH_DB_PATH"] = str(AUTH_DB)
 if AUTH_DB.exists():
     AUTH_DB.unlink()
 
+# 数据集清单与上传目录同样隔离，避免污染真实上传的数据
+SMOKE_MANIFEST = Path(tempfile.gettempdir()) / "agent_smoke_dataset.json"
+os.environ["DATASET_MANIFEST"] = str(SMOKE_MANIFEST)
+os.environ["DATASET_DIR"] = str(Path(tempfile.gettempdir()) / "agent_smoke_uploads")
+if SMOKE_MANIFEST.exists():
+    SMOKE_MANIFEST.unlink()
+
 from langchain_core.language_models.chat_models import BaseChatModel  # noqa: E402
 from langchain_core.messages import AIMessage  # noqa: E402
 from langchain_core.outputs import ChatGeneration, ChatResult  # noqa: E402
@@ -265,7 +272,7 @@ def test_api(result) -> None:
             check(preview.status_code == 200 and preview.json()["row_count"] == 3, "GET /api/tables/visits")
 
             home = client.get("/")
-            check(home.status_code == 200 and "生成看板" in home.text, "GET / 首页可渲染")
+            check(home.status_code == 200 and "发送" in home.text and "chat" in home.text, "GET / 对话页可渲染")
 
             resp = client.post("/api/ask", json={"question": "统计这个月各个区域的访店数量"})
             body = resp.json()
@@ -301,6 +308,28 @@ def test_api(result) -> None:
                 "模糊需求返回澄清结构而非看板",
             )
             routes.run_agent = lambda question, max_rows=None, clarifications=None: result
+
+            csv_bytes = "区域,访店次数,评分\n华北,10,88.5\n华南,12,91.2\n".encode("utf-8")
+            uploaded = client.post(
+                "/api/upload",
+                files={"file": ("upload_test.csv", csv_bytes, "text/csv")},
+            )
+            upload_body = uploaded.json()
+            check(
+                uploaded.status_code == 200
+                and upload_body["dataset"]["rows"] == 2
+                and upload_body["dataset"]["tables"] == ["upload_test"],
+                "上传 CSV 生成数据集",
+            )
+
+            switched = client.get("/api/schema").json()
+            check(switched["tables"] == ["upload_test"], "上传后 Schema 自动切换到新数据集")
+            check("upload_test" in switched["ddl"], "新表结构进入提示词")
+
+            reset = client.post("/api/dataset/reset")
+            check(reset.status_code == 200, "恢复演示数据")
+            restored = client.get("/api/schema").json()
+            check("visits" in restored["tables"], "恢复后回到演示库 Schema")
 
             logout = client.post("/api/logout")
             check(logout.status_code == 200, "POST /api/logout 正常退出")

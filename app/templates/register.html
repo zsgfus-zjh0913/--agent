@@ -4,7 +4,7 @@
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <title>注册 · {{ app_title }}</title>
-<link rel="stylesheet" href="/static/style.css">
+<link rel="stylesheet" href="/static/style.css?v={{ asset_version }}">
 </head>
 <body class="login-body">
 <div class="backdrop" aria-hidden="true">
@@ -62,6 +62,6 @@
   </section>
 </main>
 
-<script src="/static/register.js"></script>
+<script src="/static/register.js?v={{ asset_version }}"></script>
 </body>
 </html>

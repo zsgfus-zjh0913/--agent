@@ -49,6 +49,16 @@ app.add_middleware(
     allow_headers=["*"],
 )
 
+
+@app.middleware("http")
+async def no_cache_for_ui(request, call_next):
+    """页面与静态资源不缓存：改版后立刻生效，避免旧 JS 配新页面互相找不到元素。"""
+    response = await call_next(request)
+    path = request.url.path
+    if path.startswith("/static/") or path in ("/", "/login", "/register"):
+        response.headers["Cache-Control"] = "no-store, must-revalidate"
+    return response
+
 app.mount("/static", StaticFiles(directory=str(PROJECT_ROOT / "app" / "static")), name="static")
 app.include_router(router)
 

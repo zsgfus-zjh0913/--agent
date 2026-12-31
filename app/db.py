@@ -109,9 +109,17 @@ def validate_select_sql(sql: str) -> str:
     return text.rstrip().rstrip(";")
 
 
+def active_db_file() -> Path:
+    """当前生效的库：用户上传的数据集优先，否则用演示库。"""
+    from .datasets import active_dataset
+
+    dataset = active_dataset()
+    return Path(dataset["path"]) if dataset else get_settings().db_file
+
+
 def get_connection() -> sqlite3.Connection:
     """以只读方式打开数据库。"""
-    db_file: Path = get_settings().db_file
+    db_file: Path = active_db_file()
     if not db_file.exists():
         raise QueryExecutionError(
             f"数据库不存在：{db_file}，请先执行 python scripts/seed_data.py 生成演示数据"
@@ -163,12 +171,12 @@ def _normalize_value(value):
 
 
 def _db_mtime() -> float:
-    db_file = get_settings().db_file
+    db_file = active_db_file()
     return db_file.stat().st_mtime if db_file.exists() else 0.0
 
 
 @lru_cache(maxsize=4)
-def _describe_schema_cached(_mtime: float) -> SchemaInfo:
+def _describe_schema_cached(_path: str, _mtime: float) -> SchemaInfo:
     conn = get_connection()
     try:
         objects = conn.execute(
@@ -240,12 +248,12 @@ def _data_facts(conn: sqlite3.Connection, tables: list[str]) -> list[str]:
 
 
 def describe_schema() -> SchemaInfo:
-    """获取数据库 Schema 描述（带缓存，库文件变化后自动刷新）。"""
-    return _describe_schema_cached(_db_mtime())
+    """获取数据库 Schema 描述（带缓存，库文件或数据集切换后自动刷新）。"""
+    return _describe_schema_cached(str(active_db_file()), _db_mtime())
 
 
 def db_ready() -> bool:
-    return get_settings().db_file.exists()
+    return active_db_file().exists()
 
 
 def table_preview(table: str, limit: int = 5) -> QueryResult:
